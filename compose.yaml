@@ -1,0 +1,65 @@
+services:
+  app:
+    image: ghcr.io/virtualben89/caldav-carddav-archiver:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ARCHIVER_DATABASE_URL_FILE: /run/secrets/database_url
+      ARCHIVER_MASTER_KEY_FILE: /run/secrets/master_key
+      ARCHIVER_LOG_LEVEL: ${ARCHIVER_LOG_LEVEL:-info}
+      ARCHIVER_BASE_URL: ${ARCHIVER_BASE_URL:-}
+      ARCHIVER_TRUSTED_PROXIES: ${ARCHIVER_TRUSTED_PROXIES:-}
+    secrets:
+      - database_url
+      - master_key
+    networks: [frontend, backend]
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: archiver
+      POSTGRES_DB: archiver
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U archiver -d archiver"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  frontend: {}
+  backend:
+    internal: true
+
+volumes:
+  db-data: {}
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+  # Full connection URL incl. the same password, e.g.
+  # postgres://archiver:<password>@db:5432/archiver?sslmode=disable
+  database_url:
+    file: ./secrets/database_url
+  # 32 random bytes, base64: openssl rand -base64 32
+  master_key:
+    file: ./secrets/master_key

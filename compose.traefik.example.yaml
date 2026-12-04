@@ -1,0 +1,22 @@
+# Example override: docker compose -f compose.yaml -f compose.traefik.example.yaml up -d
+# Assumes an external Traefik network named "traefik" with entrypoint "websecure"
+# and a certificate resolver "letsencrypt". Adjust to your setup.
+services:
+  app:
+    ports: !reset []
+    environment:
+      ARCHIVER_BASE_URL: https://archive.example.com
+      # Trust the Traefik network so X-Forwarded-Proto is honored (HSTS).
+      ARCHIVER_TRUSTED_PROXIES: 172.16.0.0/12
+    networks: [traefik, backend]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: traefik
+      traefik.http.routers.archiver.rule: Host(`archive.example.com`)
+      traefik.http.routers.archiver.entrypoints: websecure
+      traefik.http.routers.archiver.tls.certresolver: letsencrypt
+      traefik.http.services.archiver.loadbalancer.server.port: "8080"
+
+networks:
+  traefik:
+    external: true

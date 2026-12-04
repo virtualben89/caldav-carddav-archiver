@@ -1,0 +1,4 @@
+body{font-family:system-ui,sans-serif;margin:0;display:grid;min-height:100vh;place-items:center;color:#1b1f23;background:#f6f8fa}
+main{max-width:36rem;padding:2rem}
+footer{color:#6a737d;font-size:.8rem}
+@media (prefers-color-scheme:dark){body{color:#e6edf3;background:#0d1117}footer{color:#8b949e}}

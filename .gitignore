@@ -1,0 +1,9 @@
+/bin/
+/dist/
+*.test
+coverage.out
+.env
+/secrets/*
+!/secrets/README.md
+.idea/
+.vscode/

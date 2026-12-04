@@ -1,0 +1,8 @@
+.git
+.github
+bin
+secrets
+docs
+*.md
+.env
+compose*.yaml
