@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:a="urn:ietf:params:xml:ns:caldav">
+  <D:sync-token>1733399999</D:sync-token>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/personal/A1B2-C3D4.ics</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop><D:getetag>"gcs00000001"</D:getetag></D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/personal/gone-1.ics</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop><D:getetag/></D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice@example.com/Calendar/personal/gone-2.ics</D:href>
+    <D:status>HTTP/1.1 404 Not Found</D:status>
+  </D:response>
+</D:multistatus>

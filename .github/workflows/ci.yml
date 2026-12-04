@@ -39,6 +39,50 @@ jobs:
       - run: go test -race -count=1 -coverprofile=coverage.out ./...
       - run: go tool cover -func=coverage.out | tail -n 1
 
+  integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: archiver
+          POSTGRES_PASSWORD: archiver
+          POSTGRES_DB: archiver_test
+        ports:
+          - 127.0.0.1:15432:5432
+        options: >-
+          --health-cmd "pg_isready -U archiver -d archiver_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      ARCHIVER_TEST_DATABASE_URL: postgres://archiver:archiver@127.0.0.1:15432/archiver_test?sslmode=disable
+      ARCHIVER_TEST_STALWART_URL: http://127.0.0.1:18081
+      ARCHIVER_TEST_STALWART_ADMIN: admin:Test-Admin-Password-4711
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start Stalwart
+        # A config.json holding only the data store skips the setup wizard;
+        # STALWART_RECOVERY_ADMIN provides a known admin for the test setup.
+        run: |
+          echo '{"@type":"RocksDb","path":"/var/lib/stalwart/"}' > "$RUNNER_TEMP/stalwart.json"
+          docker run -d --name stalwart -p 127.0.0.1:18081:8080 \
+            -e STALWART_RECOVERY_ADMIN="$ARCHIVER_TEST_STALWART_ADMIN" \
+            -v "$RUNNER_TEMP/stalwart.json:/etc/stalwart/config.json:ro" \
+            stalwartlabs/stalwart:v1.2.3
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:18081/healthz/live && exit 0
+            sleep 1
+          done
+          docker logs stalwart
+          exit 1
+      - run: go test -race -count=1 -tags integration ./...
+
   govulncheck:
     runs-on: ubuntu-latest
     permissions:

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M0 implements only the scaffold (server, config, i18n, packaging). Everything below is the target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1" below). Web UI, providers, retention, notifications and restore are still target design.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ Status: M0 implements only the scaffold (server, config, i18n, packaging). Every
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); later `migrate`, `create-admin`, `rotate-key`.
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); later `create-admin`.
 
 ## Data model (core)
 
@@ -70,9 +70,72 @@ Migrations are embedded and run at startup.
 
 Dashboard (sync status, errors, counters), servers, archive accounts, collections, entry browser with version history + diff, search (full text + filters: account, type, period, incl. deleted), export, restore, users/roles, settings (SMTP, webhooks, defaults), audit log, profile (language, TOTP).
 
+## Implemented in M1
+
+Packages: `internal/db` (pool, embedded migrator), `internal/store` (all SQL), `internal/secrets` (AES-GCM), `internal/dav` (client, `davtest` fake server), `internal/extract` (iCalendar/vCard fields), `internal/syncer`, `internal/scheduler`.
+
+### Schema (migration `0001_init.sql`)
+
+| Table | Purpose |
+|---|---|
+| `source_servers` | kind (`mailcow`/`stalwart`/`generic`), unique name, base URL, `tls_skip_verify`, optional CA PEM |
+| `archive_accounts` | server, email (unique per server), auth mode (`app_password`/`service_account`), username, `secret_enc` + `secret_key_id`, reserved `restore_*` credential columns, optional principal URL and `sync_interval`, `enabled`, `last_sync_at/status/error` |
+| `collections` | account, kind (`calendar`/`addressbook`), href (unique per account), name/description/color/components, `sync_token`, `ctag`, `deleted_at`, first/last seen |
+| `items` | collection, href (unique per collection), UID, kind (`event`/`todo`/`contact`/`other`), `current_version_id`, `deleted_at`, first/last seen |
+| `item_versions` | item, `version_no` (unique per item), ETag, SHA-256, raw text, extracted fields (summary … categories), generated `search` tsvector (GIN) |
+| `sync_runs` | per account: start/finish, status (`running`/`success`/`partial`/`failed`), counters, error |
+| `audit_log` | ts, actor (`cli`, `scheduler`, later user id), action, target, `details` jsonb |
+| `settings` | key/value jsonb (unused yet) |
+
+The migrator is a ~60-line embedded runner (`schema_migrations` table, advisory lock, one transaction per file) instead of goose: one dependency less and no `database/sql` adapter. `pg_trgm` and `unaccent` are created if allowed; otherwise `archive_fold()` degrades to identity, so search works without extensions (just without accent folding). Nothing is ever deleted: items and collections only get `deleted_at`.
+
+### Credential encryption
+
+AES-256-GCM, 12-byte random nonce prepended to the ciphertext. The key id (first 4 bytes of SHA-256 over a domain tag + key, hex) is stored next to each ciphertext, so `rotate-key` can decrypt with `ARCHIVER_MASTER_KEY_OLD` and re-encrypt all rows with `ARCHIVER_MASTER_KEY` in one transaction (rows are locked `FOR UPDATE`; any failure rolls back everything).
+
+AAD is `archive_accounts:<id>:<column>` (`secret`, `restore_secret`). Binding to the immutable row id (rather than email/server, which may become editable) means a ciphertext copied to another row or column fails authentication. Because the id is only known after the INSERT, `CreateAccount` inserts a placeholder and encrypts + updates in the same transaction.
+
+### DAV client
+
+Own client on `net/http` + `encoding/xml` (no go-webdav): full control over limits and redirects. iCalendar/vCard field extraction also uses a small own content-line parser instead of go-ical/go-vcard (fewer deps, tolerant of broken data). Hardening:
+
+- Exactly one origin: every href and redirect target must match the base URL's scheme + host, so credentials never leave the server and https cannot be downgraded. Redirects are followed manually (max 5, method and body preserved, needed for `PROPFIND` on well-known URLs).
+- TLS verify on; optional extra CA PEM; `tls_skip_verify` only per server. Plain `http` base URLs log a warning.
+- Per-request timeout 2 min, per-account deadline 30 min, response cap (`ARCHIVER_DAV_MAX_RESPONSE_MIB`), per-resource cap (`ARCHIVER_DAV_MAX_RESOURCE_MIB`), XML depth limit 32 and no DTDs.
+- Errors and logs contain method, path and status only, never the Authorization header or password.
+- Hrefs are canonicalized (decoded, re-escaped) so different encodings from one server compare equal. Multiget data has CRLF restored (XML parsing turns CRLF into LF) so hashes match a plain GET.
+
+Discovery: principal URL override, else `/.well-known/caldav`, `/.well-known/carddav`, base path → `current-user-principal` → `calendar-home-set` / `addressbook-home-set` → `PROPFIND Depth: 1`. Archived: calendars supporting VEVENT or VTODO (missing component set = all) and address books; skipped: schedule inbox/outbox, notification and subscribed collections.
+
+### Sync algorithm (per account)
+
+1. Take a Postgres advisory lock (`pg_try_advisory_lock(ns, account_id)`); if held, return "busy" (CLI and scheduler never collide). Mark leftover `running` runs as failed (crash recovery), create a `sync_runs` row.
+2. Discover collections. Collections no longer on the server get `deleted_at` – unless *all* collections of a kind vanished at once (guard, run becomes `partial`).
+3. Per collection, plan from stored vs. current state:
+   - same sync token → skip; different token → `REPORT sync-collection` (sync-level 1, continued while the server reports 507 truncation);
+   - token rejected (403/409 `valid-sync-token`) → full listing;
+   - no token support: same ctag → skip, else full listing (`PROPFIND Depth: 1` getetag).
+4. Members whose ETag equals the archived current version are unchanged. Others are fetched via `calendar-multiget`/`addressbook-multiget` in batches of 100 (individual GET on failure or for hrefs the server skipped); each batch is stored in one transaction.
+5. Versioning: SHA-256 of the raw bytes; a new `item_versions` row only if it differs from the current version. An item that reappears gets `deleted_at` cleared (plus a version if content changed).
+6. Deletions (404 in sync report, or missing from a full listing) only set `deleted_at`, subject to the safety guard.
+7. The collection's sync token and ctag are stored only after it was fully processed (no failed fetches, no guard), so an interrupted or guarded sync repeats from the same point.
+8. Finish the run (`success`, `partial` for per-collection problems, `failed` if discovery/auth fails), update `archive_accounts.last_*`, write an audit entry.
+
+Note: Stalwart answers an unknown sync token with an empty 207 instead of 403, so a server-side token reset there is not detectable; it only matters if the server loses history.
+
+### Safety guard
+
+A sync never applies deletions when (a) a full listing returns 0 members while the archive has active items, or (b) more than `ARCHIVER_DELETE_GUARD_PERCENT` % (default 50) of the collection's active items *and* more than `ARCHIVER_DELETE_GUARD_MIN` (default 10) would be deleted. Same for all collections of a kind disappearing at once. The run is `partial` with an explanatory error and the collection state is not advanced, so it is re-evaluated next time. Genuine mass deletions currently stay pending; an admin override is planned for M5.
+
+### Scheduler
+
+Started by `serve` when DB and master key are configured. Every minute (+ jitter) it queries enabled accounts whose `last_sync_at + coalesce(sync_interval, ARCHIVER_SYNC_INTERVAL)` has passed and runs up to `ARCHIVER_SYNC_CONCURRENCY` in parallel (max 2 per source server). Shutdown cancels running syncs; their runs are still recorded.
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer; Mailcow API mocked.
+
+M1: unit tests cover crypto incl. tamper detection, multistatus parsing (real Stalwart captures and SOGo-style fixtures in `internal/dav/testdata`), field extraction, versioning/plan/guard decisions and the DAV client against an in-memory fake server (`internal/dav/davtest`). Integration tests (`-tags integration`) run the syncer against Postgres with the fake server (lifecycle, token fallback, guard, locking, rotation) and against a real Stalwart (incl. `user%master` login).
 
 ## Milestones
 

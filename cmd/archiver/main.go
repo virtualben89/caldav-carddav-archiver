@@ -6,92 +6,152 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"github.com/virtualben89/caldav-carddav-archiver/internal/config"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/web"
 )
 
 // version is injected via -ldflags "-X main.version=...".
 var version = "dev"
 
-const usage = "usage: archiver <serve|healthcheck|version>"
+const usage = `usage: archiver <command> [flags]
+
+commands:
+  serve                       run web server and sync scheduler
+  migrate                     apply database migrations
+  server add|list             manage source DAV servers
+  account add|list|enable|disable|test
+                              manage archived accounts
+  sync --account ID | --all   sync now and print a summary
+  rotate-key                  re-encrypt secrets from ARCHIVER_MASTER_KEY_OLD to ARCHIVER_MASTER_KEY
+  healthcheck                 probe the local /healthz (for Docker)
+  version                     print the version
+
+Run "archiver <command> --help" for command flags.`
 
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	var err error
-	switch os.Args[1] {
-	case "serve":
-		err = serve()
-	case "healthcheck":
-		err = healthcheck()
-	case "version":
-		fmt.Println(version)
-	default:
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1], os.Args[2:])
+	stop()
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		os.Exit(0)
+	case errors.Is(err, errUsage):
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
-	}
-	if err != nil {
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func serve() error {
-	cfg, err := config.Load(os.Getenv)
+var errUsage = errors.New("usage")
+
+func run(ctx context.Context, cmd string, args []string) error {
+	switch cmd {
+	case "serve":
+		return serve(ctx)
+	case "healthcheck":
+		return healthcheck()
+	case "version":
+		fmt.Println(version)
+		return nil
+	case "migrate":
+		return cmdMigrate(ctx, args)
+	case "server":
+		return cmdServer(ctx, args)
+	case "account":
+		return cmdAccount(ctx, args)
+	case "sync":
+		return cmdSync(ctx, args)
+	case "rotate-key":
+		return cmdRotateKey(ctx, args)
+	case "help", "-h", "--help":
+		fmt.Println(usage)
+		return nil
+	}
+	return errUsage
+}
+
+func serve(ctx context.Context) error {
+	a, err := setup(ctx, false, true)
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
-	slog.SetDefault(logger)
+	defer a.close()
 
 	opts := web.Options{
-		Addr:           cfg.ListenAddr,
-		Logger:         logger,
+		Addr:           a.cfg.ListenAddr,
+		Logger:         a.log,
 		Version:        version,
-		TrustedProxies: cfg.TrustedProxies,
+		TrustedProxies: a.cfg.TrustedProxies,
 	}
-	if cfg.DatabaseURL != "" {
-		opts.Ready = tcpReady(cfg.DatabaseURL)
+	if a.st != nil {
+		opts.Ready = func(ctx context.Context) error { return a.st.Pool.Ping(ctx) }
 	}
 	srv, err := web.New(opts)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	return srv.Run(ctx)
+
+	done := make(chan struct{})
+	switch {
+	case a.st == nil:
+		a.log.Warn("ARCHIVER_DATABASE_URL not set: archive and scheduler disabled")
+		close(done)
+	case a.box == nil:
+		a.log.Warn("ARCHIVER_MASTER_KEY not set: scheduler disabled")
+		close(done)
+	default:
+		sy := a.syncer()
+		sched := &scheduler.Scheduler{
+			Source:      a.st,
+			Interval:    a.cfg.SyncInterval,
+			Concurrency: a.cfg.SyncConcurrency,
+			Logger:      a.log,
+			Sync: func(ctx context.Context, id int64) error {
+				_, err := sy.SyncAccount(ctx, id, "scheduler")
+				return err
+			},
+		}
+		go func() { sched.Run(ctx); close(done) }()
+		a.log.Info("scheduler started", "interval", a.cfg.SyncInterval.String(), "concurrency", a.cfg.SyncConcurrency)
+	}
+	err = srv.Run(ctx)
+	<-done
+	return err
 }
 
-// tcpReady checks that the database host accepts TCP connections.
-// shortcut: no SQL ping until a Postgres driver is added in M1; replace then.
-func tcpReady(dbURL string) func(context.Context) error {
-	return func(ctx context.Context) error {
-		u, err := url.Parse(dbURL)
-		if err != nil {
-			return errors.New("invalid database URL")
-		}
-		port := u.Port()
-		if port == "" {
-			port = "5432"
-		}
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
-		if err != nil {
-			return err // net errors do not include credentials
-		}
-		return conn.Close()
+func cmdMigrate(ctx context.Context, args []string) error {
+	fs := newFlags("migrate", "Apply pending database migrations (serve and all other commands also do this).")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
+	a, err := setup(ctx, false, false)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	if a.st == nil {
+		return errors.New("ARCHIVER_DATABASE_URL is required")
+	}
+	fmt.Printf("migrations applied: %d\n", len(a.migrated))
+	for _, m := range a.migrated {
+		fmt.Println("  " + m)
+	}
+	return nil
 }
 
 func healthcheck() error {
