@@ -63,6 +63,58 @@ func (p *Page) Active(prefix string) bool {
 	return p.Path == prefix || strings.HasPrefix(p.Path, prefix+"/")
 }
 
+// Dash is the placeholder for an empty cell, announced as "none".
+func (p *Page) Dash() template.HTML {
+	return template.HTML(`<span aria-label="` + template.HTMLEscapeString(p.T("none")) + `">—</span>`) //nolint:gosec // translated, escaped
+}
+
+// stamp renders t in the configured zone as <time>: locale-aware text plus
+// zone abbreviation, machine-readable datetime and full RFC3339 title.
+func (p *Page) stamp(t time.Time) template.HTML {
+	rfc := t.In(p.s.opts.Location).Format(time.RFC3339)
+	return template.HTML(fmt.Sprintf(`<time datetime="%s" title="%s">%s</time>`, rfc, rfc, p.TimeText(t))) //nolint:gosec // formatted times only
+}
+
+// TimeText is the plain-text form of Time, for places markup is not allowed
+// (<option>).
+func (p *Page) TimeText(t time.Time) string {
+	t = t.In(p.s.opts.Location)
+	if p.Lang == "de" {
+		return t.Format("02.01.2006, 15:04 MST")
+	}
+	return t.Format("2006-01-02 15:04 MST")
+}
+
+// Time renders a time.Time or *time.Time ("—" when empty).
+func (p *Page) Time(v any) template.HTML {
+	switch t := v.(type) {
+	case time.Time:
+		if !t.IsZero() {
+			return p.stamp(t)
+		}
+	case *time.Time:
+		if t != nil && !t.IsZero() {
+			return p.stamp(*t)
+		}
+	}
+	return p.Dash()
+}
+
+// Date renders an iCalendar date: all-day values (midnight UTC) as a plain
+// date, everything else as a timestamp.
+func (p *Page) Date(t *time.Time) template.HTML {
+	if t == nil || t.IsZero() {
+		return p.Dash()
+	}
+	if u := t.UTC(); u.Hour() == 0 && u.Minute() == 0 {
+		if p.Lang == "de" {
+			return template.HTML(u.Format("02.01.2006")) //nolint:gosec // formatted time
+		}
+		return template.HTML(u.Format("2006-01-02")) //nolint:gosec // formatted time
+	}
+	return p.stamp(*t)
+}
+
 // St translates a sync status ("" = never synced).
 func (p *Page) St(status string) string {
 	if status == "" {
@@ -72,30 +124,6 @@ func (p *Page) St(status string) string {
 }
 
 var funcs = template.FuncMap{
-	"time": func(v any) string {
-		switch t := v.(type) {
-		case time.Time:
-			if t.IsZero() {
-				return "–"
-			}
-			return t.UTC().Format("2006-01-02 15:04 UTC")
-		case *time.Time:
-			if t == nil || t.IsZero() {
-				return "–"
-			}
-			return t.UTC().Format("2006-01-02 15:04 UTC")
-		}
-		return ""
-	},
-	"date": func(t *time.Time) string {
-		if t == nil {
-			return ""
-		}
-		if t.UTC().Hour() == 0 && t.UTC().Minute() == 0 {
-			return t.UTC().Format("2006-01-02")
-		}
-		return t.UTC().Format("2006-01-02 15:04 UTC")
-	},
 	"hex":  func(b []byte) string { return hex.EncodeToString(b) },
 	"join": strings.Join,
 	"list": func(v ...string) []string { return v },

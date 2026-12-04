@@ -175,6 +175,8 @@ All state changes are POST. The `csrf` middleware first requires a same-origin r
 
 html/template with one layout and one file per page; every string comes from the i18n catalogs (language: user preference > `cca_lang` cookie from the login page switcher > `Accept-Language` > en). htmx is progressive enhancement only: "sync now" swaps a status box that polls every 3 s while a sync is queued/running (with a plain "refresh" link and a full-page POST/redirect without JS), "test connection" swaps its result box. `htmx-config` disables eval, script tags, indicator styles and the history cache and restricts requests to the own origin. Static assets get content-hash URLs (`?h=`) served with `immutable` caching, otherwise ETag revalidation. Pages are `Cache-Control: no-store`. The diff between two versions is a line LCS (common prefix/suffix trimmed, table capped at 4 M cells, beyond that "all removed / all added"). Downloads use `text/calendar` / `text/vcard` and a filename built only from integers (`event-<item>-v<n>.ics`).
 
+Timestamps are stored in UTC and rendered by one helper (`Page.Time`) in the zone from `ARCHIVER_TIMEZONE` (IANA name, default UTC, validated at startup, `time/tzdata` embedded for distroless): `<time datetime title>` with RFC3339, text `2026-12-04 22:18 CET` (en) or `04.12.2026, 22:18 CET` (de). All-day iCalendar dates stay plain dates (no zone shift). Data tables sit in a keyboard-focusable, labelled `role="region"` scroll container; empty cells show an em dash announced as "none".
+
 "Sync now" goes through a scheduler trigger queue (one queued/running entry per account per process); `syncer.Running` additionally checks `pg_locks` for the advisory lock, so a CLI sync also shows as "already running".
 
 ## Testing

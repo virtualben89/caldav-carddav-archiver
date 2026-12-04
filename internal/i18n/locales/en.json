@@ -287,6 +287,7 @@
   "profile.this_session": "this session",
   "profile.revoke": "End session",
 
+  "none": "none",
   "form.save": "Save",
   "form.create": "Create",
   "form.danger": "Danger zone",

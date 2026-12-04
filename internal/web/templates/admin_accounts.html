@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="titlebar"><h1>{{.T "nav.accounts"}}</h1><a class="btn primary" href="/admin/accounts/new">{{.T "acc.add"}}</a></div>
 {{if .Data}}
-<div class="table-wrap"><table>
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "nav.accounts"}}"><table>
   <thead><tr>
     <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.server"}}</th><th scope="col">{{.T "acc.auth_mode"}}</th>
     <th scope="col">{{.T "acc.interval"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col">{{.T "acc.last_sync"}}</th>
@@ -13,7 +13,7 @@
       <td>{{.ServerName}}</td><td>{{$.T (printf "mode.%s" .AuthMode)}}</td>
       <td>{{or (dur .SyncInterval) ($.T "acc.interval_default")}}</td>
       <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
-      <td>{{time .LastSyncAt}}</td>
+      <td>{{$.Time .LastSyncAt}}</td>
     </tr>
   {{end}}
   </tbody>

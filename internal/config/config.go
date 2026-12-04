@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // zone database for distroless images without /usr/share/zoneinfo
 )
 
 // Config holds all runtime settings.
@@ -43,10 +44,11 @@ type Config struct {
 	DAVMaxResourceBytes int64
 
 	// Web UI
-	CookieSecure       string        // auto, true or false
-	SessionIdleTimeout time.Duration // default 2h
-	SessionMaxAge      time.Duration // absolute session lifetime, default 24h
-	InstanceName       string        // UI title and TOTP issuer
+	CookieSecure       string         // auto, true or false
+	SessionIdleTimeout time.Duration  // default 2h
+	SessionMaxAge      time.Duration  // absolute session lifetime, default 24h
+	InstanceName       string         // UI title and TOTP issuer
+	Location           *time.Location // UI timezone (ARCHIVER_TIMEZONE), default UTC
 }
 
 // SecureCookies resolves CookieSecure: auto means "BaseURL is https".
@@ -187,6 +189,16 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 	if len(c.InstanceName) > 64 {
 		errs = append(errs, errors.New("ARCHIVER_INSTANCE_NAME: at most 64 characters"))
+	}
+
+	c.Location = time.UTC
+	if v := strings.TrimSpace(get("ARCHIVER_TIMEZONE")); v != "" {
+		loc, err := time.LoadLocation(v)
+		if err != nil || v == "Local" {
+			errs = append(errs, errors.New("ARCHIVER_TIMEZONE: must be an IANA zone name such as Europe/Berlin"))
+		} else {
+			c.Location = loc
+		}
 	}
 
 	return c, errors.Join(errs...)

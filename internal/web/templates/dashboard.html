@@ -9,7 +9,7 @@
     <div><dt>{{$.T "dash.interval"}}</dt><dd>{{dur .Interval}}</dd></div>
     <div><dt>{{$.T "dash.concurrency"}}</dt><dd>{{.Concurrency}}</dd></div>
     <div><dt>{{$.T "dash.active"}}</dt><dd>{{len .Active}}</dd></div>
-    <div><dt>{{$.T "dash.since"}}</dt><dd>{{time .Started}}</dd></div>
+    <div><dt>{{$.T "dash.since"}}</dt><dd>{{$.Time .Started}}</dd></div>
   </dl>
   {{else}}
   <p><span class="badge st-failed">{{.T "dash.scheduler_off"}}</span></p>
@@ -20,7 +20,7 @@
 <section aria-labelledby="acc-h">
   <h2 id="acc-h">{{.T "dash.accounts"}}</h2>
   {{if .Data.Accounts}}
-  <div class="table-wrap"><table>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "dash.accounts"}}"><table>
     <thead><tr>
       <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col">{{.T "acc.last_sync"}}</th>
       <th scope="col" class="num">{{.T "count.collections"}}</th><th scope="col" class="num">{{.T "count.items"}}</th>
@@ -32,7 +32,7 @@
         <td><a href="/archive/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}
           {{with .LastError}}<div class="error-text small">{{short . 160}}</div>{{end}}</td>
         <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
-        <td>{{time .LastSyncAt}}</td>
+        <td>{{$.Time .LastSyncAt}}</td>
         <td class="num">{{.Collections}}</td><td class="num">{{.Items}}</td><td class="num">{{.Versions}}</td><td class="num">{{.Deleted}}</td>
       </tr>
     {{end}}

@@ -94,6 +94,7 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | `ARCHIVER_SESSION_IDLE_TIMEOUT` | `2h` | Web session ends after this much inactivity (≥ 5m) |
 | `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute web session lifetime (≥ 5m) |
 | `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Shown in the UI and used as TOTP issuer |
+| `ARCHIVER_TIMEZONE` | `UTC` | IANA zone (e.g. `Europe/Berlin`) in which the UI shows timestamps; stored times stay UTC. Invalid names fail at startup |
 
 The web UI needs both `ARCHIVER_DATABASE_URL` and `ARCHIVER_MASTER_KEY`; without them only a "not configured" page is served.
 

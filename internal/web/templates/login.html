@@ -7,7 +7,7 @@
     <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64" value="{{.Data.Username}}" autofocus>
     <label for="password">{{.T "login.password"}}</label>
     <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024">
-    <button class="btn primary" type="submit">{{.T "login.submit"}}</button>
+    <button class="btn primary block" type="submit">{{.T "login.submit"}}</button>
   </form>
   <p class="langs muted">{{.T "lang.label"}}:
     <a href="/login?lang=en" lang="en" hreflang="en"{{if eq .Lang "en"}} aria-current="true"{{end}}>English</a> ·

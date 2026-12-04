@@ -107,6 +107,7 @@ func serve(ctx context.Context) error {
 		MaxAge:         a.cfg.SessionMaxAge,
 		InstanceName:   a.cfg.InstanceName,
 		SyncInterval:   a.cfg.SyncInterval,
+		Location:       a.cfg.Location,
 	}
 	if a.st != nil {
 		opts.Ready = func(ctx context.Context) error { return a.st.Pool.Ping(ctx) }

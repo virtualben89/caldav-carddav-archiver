@@ -4,7 +4,7 @@
   <div><dt>{{.T "users.username"}}</dt><dd>{{$u.Username}}</dd></div>
   <div><dt>{{.T "users.role"}}</dt><dd>{{.T (printf "role.%s" $u.Role)}}</dd></div>
   {{with $u.Email}}<div><dt>{{$.T "acc.email"}}</dt><dd>{{.}}</dd></div>{{end}}
-  <div><dt>{{.T "profile.password_changed"}}</dt><dd>{{time $u.PasswordChangedAt}}</dd></div>
+  <div><dt>{{.T "profile.password_changed"}}</dt><dd>{{$.Time $u.PasswordChangedAt}}</dd></div>
 </dl>
 
 <div class="grid2">
@@ -53,7 +53,7 @@
 
 <section aria-labelledby="sess-h">
   <h2 id="sess-h">{{.T "profile.sessions"}}</h2>
-  <div class="table-wrap"><table>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "profile.sessions"}}"><table>
     <thead><tr>
       <th scope="col">{{.T "profile.session_started"}}</th><th scope="col">{{.T "profile.session_seen"}}</th>
       <th scope="col">IP</th><th scope="col">{{.T "profile.session_agent"}}</th><th scope="col"><span class="visually-hidden">{{.T "items.actions"}}</span></th>
@@ -61,7 +61,7 @@
     <tbody>
     {{range .Data.Sessions}}
       <tr>
-        <td>{{time .CreatedAt}}</td><td>{{time .LastSeenAt}}</td><td>{{.IP}}</td><td class="small">{{short .UserAgent 80}}</td>
+        <td>{{$.Time .CreatedAt}}</td><td>{{$.Time .LastSeenAt}}</td><td>{{or .IP $.Dash}}</td><td class="small">{{or (short .UserAgent 80) $.Dash}}</td>
         <td>{{if $.Data.IsCurrent .}}<span class="badge st-success">{{$.T "profile.this_session"}}</span>{{else}}
           <form method="post" action="/profile/sessions/revoke" class="inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}">

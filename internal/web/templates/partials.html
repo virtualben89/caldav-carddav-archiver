@@ -6,7 +6,7 @@
     <a href="/admin/accounts/{{$st.AccountID}}">{{.T "sync.refresh"}}</a></p>
   {{else}}
     <p><span class="badge st-{{or $st.LastStatus "never"}}">{{.St $st.LastStatus}}</span>
-    {{if $st.LastSyncAt}}<span class="muted">{{.T "sync.last"}} {{time $st.LastSyncAt}}</span>{{end}}</p>
+    {{if $st.LastSyncAt}}<span class="muted">{{.T "sync.last"}} {{$.Time $st.LastSyncAt}}</span>{{end}}</p>
     {{with $st.LastError}}<p class="error-text">{{.}}</p>{{end}}
   {{end}}
   {{if not $st.Available}}<p class="muted">{{.T "sync.unavailable"}}</p>{{end}}
@@ -52,7 +52,7 @@
 
 {{define "runs"}}
 {{if .Data.Runs}}
-<div class="table-wrap"><table>
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "dash.runs"}}"><table>
   <thead><tr>
     <th scope="col">{{.T "runs.started"}}</th><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.status"}}</th>
     <th scope="col" class="num">{{.T "runs.new"}}</th><th scope="col" class="num">{{.T "runs.changed"}}</th>
@@ -61,10 +61,10 @@
   <tbody>
   {{range .Data.Runs}}
     <tr>
-      <td>{{time .StartedAt}}</td><td>{{.AccountEmail}}</td>
+      <td>{{$.Time .StartedAt}}</td><td>{{.AccountEmail}}</td>
       <td><span class="badge st-{{.Status}}">{{$.St .Status}}</span></td>
       <td class="num">{{.Counts.New}}</td><td class="num">{{.Counts.Changed}}</td><td class="num">{{.Counts.Deleted}}</td>
-      <td class="small">{{short .Error 200}}</td>
+      <td class="small">{{or (short .Error 200) $.Dash}}</td>
     </tr>
   {{end}}
   </tbody>

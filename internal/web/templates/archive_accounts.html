@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>{{.T "nav.archive"}}</h1>
 {{if .Data}}
-<div class="table-wrap"><table>
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "nav.archive"}}"><table>
   <thead><tr>
     <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th><th scope="col">{{.T "acc.server"}}</th>
     <th scope="col" class="num">{{.T "count.collections"}}</th><th scope="col" class="num">{{.T "count.items"}}</th>
@@ -10,9 +10,9 @@
   <tbody>
   {{range .Data}}
     <tr>
-      <td><a href="/archive/accounts/{{.ID}}">{{.Email}}</a></td><td>{{.DisplayName}}</td><td>{{.ServerName}}</td>
+      <td><a href="/archive/accounts/{{.ID}}">{{.Email}}</a></td><td>{{or .DisplayName $.Dash}}</td><td>{{.ServerName}}</td>
       <td class="num">{{.Collections}}</td><td class="num">{{.Items}}</td><td class="num">{{.Deleted}}</td>
-      <td>{{time .LastSyncAt}}</td>
+      <td>{{$.Time .LastSyncAt}}</td>
     </tr>
   {{end}}
   </tbody>

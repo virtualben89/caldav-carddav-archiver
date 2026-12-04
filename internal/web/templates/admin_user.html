@@ -3,8 +3,8 @@
 <h1>{{$u.Username}} {{if $u.Disabled}}<span class="badge st-failed">{{.T "users.disabled"}}</span>{{end}}</h1>
 <dl class="facts">
   <div><dt>2FA</dt><dd>{{if $u.TOTPEnabled}}{{.T "users.2fa_on"}}{{else}}{{.T "users.2fa_off"}}{{end}}</dd></div>
-  <div><dt>{{.T "users.last_login"}}</dt><dd>{{time $u.LastLoginAt}}</dd></div>
-  <div><dt>{{.T "users.created"}}</dt><dd>{{time $u.CreatedAt}}</dd></div>
+  <div><dt>{{.T "users.last_login"}}</dt><dd>{{$.Time $u.LastLoginAt}}</dd></div>
+  <div><dt>{{.T "users.created"}}</dt><dd>{{$.Time $u.CreatedAt}}</dd></div>
   {{if $u.MustChangePassword}}<div><dt>{{.T "users.password"}}</dt><dd>{{.T "users.must_change"}}</dd></div>{{end}}
 </dl>
 

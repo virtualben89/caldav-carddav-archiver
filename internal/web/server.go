@@ -63,6 +63,7 @@ type Options struct {
 	MaxAge       time.Duration
 	InstanceName string
 	SyncInterval time.Duration
+	Location     *time.Location // timezone for displayed timestamps, default UTC
 }
 
 // Server is the HTTP application.
@@ -98,6 +99,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.InstanceName == "" {
 		o.InstanceName = "caldav-carddav-archiver"
+	}
+	if o.Location == nil {
+		o.Location = time.UTC
 	}
 	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now}
 	s.onMissing = func(lang, key string) { o.Logger.Warn("missing translation", "lang", lang, "key", key) }

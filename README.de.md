@@ -94,6 +94,7 @@ Jede Variable kann auch als `<NAME>_FILE` angegeben werden (Pfad zu einer Datei 
 | `ARCHIVER_SESSION_IDLE_TIMEOUT` | `2h` | Web-Sitzung endet nach so langer Inaktivität (≥ 5m) |
 | `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute Lebensdauer einer Web-Sitzung (≥ 5m) |
 | `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Wird in der Oberfläche angezeigt und als TOTP-Aussteller verwendet |
+| `ARCHIVER_TIMEZONE` | `UTC` | IANA-Zeitzone (z. B. `Europe/Berlin`), in der die Oberfläche Zeitstempel anzeigt; gespeichert wird weiterhin UTC. Ungültige Namen brechen den Start ab |
 
 Die Web-Oberfläche braucht `ARCHIVER_DATABASE_URL` und `ARCHIVER_MASTER_KEY`; ohne beide wird nur eine „Nicht konfiguriert“-Seite ausgeliefert.
 
