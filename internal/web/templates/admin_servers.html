@@ -1,0 +1,23 @@
+{{define "content"}}
+<div class="titlebar"><h1>{{.T "nav.servers"}}</h1><a class="btn primary" href="/admin/servers/new">{{.T "srv.add"}}</a></div>
+{{if .Data.Servers}}
+<div class="table-wrap"><table>
+  <thead><tr>
+    <th scope="col">{{.T "srv.name"}}</th><th scope="col">{{.T "srv.kind"}}</th><th scope="col">{{.T "srv.url"}}</th>
+    <th scope="col">TLS</th><th scope="col" class="num">{{.T "nav.accounts"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data.Servers}}
+    <tr>
+      <td><a href="/admin/servers/{{.ID}}">{{.Name}}</a></td><td>{{$.T (printf "srv.kind_%s" .Kind)}}</td>
+      <td><code class="wrap-any">{{.BaseURL}}</code></td>
+      <td>{{if .TLSSkipVerify}}<span class="badge st-failed">{{$.T "srv.tls_skip"}}</span>{{else if .CAPEM}}{{$.T "srv.tls_ca"}}{{else}}{{$.T "srv.tls_verify"}}{{end}}</td>
+      <td class="num">{{index $.Data.Counts .ID}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<p class="empty">{{.T "srv.none"}}</p>
+{{end}}
+{{end}}

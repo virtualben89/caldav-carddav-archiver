@@ -1,0 +1,37 @@
+{{define "content"}}{{$a := .Data.Account}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/archive">{{.T "nav.archive"}}</a> › <span aria-current="page">{{$a.Email}}</span></nav>
+<h1>{{$a.Email}}</h1>
+<dl class="facts">
+  {{with $a.DisplayName}}<div><dt>{{$.T "acc.display_name"}}</dt><dd>{{.}}</dd></div>{{end}}
+  <div><dt>{{.T "acc.server"}}</dt><dd>{{$a.ServerName}}</dd></div>
+  <div><dt>{{.T "acc.status"}}</dt><dd><span class="badge st-{{or $a.LastStatus "never"}}">{{.St $a.LastStatus}}</span></dd></div>
+  <div><dt>{{.T "acc.last_sync"}}</dt><dd>{{time $a.LastSyncAt}}</dd></div>
+  <div><dt>{{.T "count.items"}}</dt><dd>{{$a.Items}}</dd></div>
+  <div><dt>{{.T "count.versions"}}</dt><dd>{{$a.Versions}}</dd></div>
+</dl>
+{{if .Admin}}<p><a href="/admin/accounts/{{$a.ID}}">{{.T "acc.manage"}}</a></p>{{end}}
+
+<h2>{{.T "count.collections"}}</h2>
+{{if .Data.Collections}}
+<div class="table-wrap"><table>
+  <thead><tr>
+    <th scope="col">{{.T "col.name"}}</th><th scope="col">{{.T "col.kind"}}</th>
+    <th scope="col" class="num">{{.T "count.items"}}</th><th scope="col" class="num">{{.T "count.deleted"}}</th>
+    <th scope="col">{{.T "col.last_seen"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data.Collections}}
+    <tr{{if .DeletedAt}} class="deleted"{{end}}>
+      <td><a href="/archive/collections/{{.ID}}">{{or .DisplayName .Href}}</a>
+        {{if .DeletedAt}} <span class="badge st-failed">{{$.T "col.deleted_since"}} {{time .DeletedAt}}</span>{{end}}
+        {{with .Description}}<div class="muted small">{{short . 120}}</div>{{end}}</td>
+      <td>{{$.T (printf "kind.%s" .Kind)}}</td>
+      <td class="num">{{.Items}}</td><td class="num">{{.Deleted}}</td><td>{{time .LastSeenAt}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<p class="empty">{{.T "col.none"}}</p>
+{{end}}
+{{end}}

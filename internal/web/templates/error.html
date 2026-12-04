@@ -1,0 +1,7 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{.T (printf "%s.title" .Data.Key)}}</h1>
+  <p>{{.T (printf "%s.text" .Data.Key)}}</p>
+  <p><a href="/">{{.T "error.home"}}</a></p>
+</section>
+{{end}}

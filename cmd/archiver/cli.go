@@ -5,14 +5,11 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -22,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/config"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/db"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
@@ -236,37 +234,18 @@ func validateServer(kind, name, raw string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("--name is required")
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("--url must be an absolute http(s) URL")
+	if err := dav.CheckBaseURL(raw); err != nil {
+		return fmt.Errorf("--url %w", err)
 	}
-	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("--url must not contain credentials, query or fragment")
-	}
-	if u.Scheme == "http" {
+	if strings.HasPrefix(raw, "http:") {
 		fmt.Fprintln(os.Stderr, "warning: plain http URL: DAV credentials will be sent unencrypted")
 	}
 	return nil
 }
 
 func validatePEM(b []byte) (string, error) {
-	rest, n := b, 0
-	for {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type != "CERTIFICATE" {
-			return "", fmt.Errorf("--ca-file: unexpected PEM block %q", block.Type)
-		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return "", fmt.Errorf("--ca-file: %w", err)
-		}
-		n++
-	}
-	if n == 0 {
-		return "", errors.New("--ca-file: no certificate found")
+	if err := dav.CheckCAPEM(b); err != nil {
+		return "", fmt.Errorf("--ca-file: %w", err)
 	}
 	return string(b), nil
 }
@@ -405,7 +384,7 @@ func accountAdd(ctx context.Context, args []string) error {
 	if *username == "" {
 		*username = *email
 	}
-	secret, err := readSecret(*secretFile)
+	secret, err := readSecret(*secretFile, "Secret")
 	if err != nil {
 		return err
 	}
@@ -426,7 +405,7 @@ func accountAdd(ctx context.Context, args []string) error {
 }
 
 // readSecret reads the first line of path or stdin (max 4 KiB).
-func readSecret(path string) (string, error) {
+func readSecret(path, prompt string) (string, error) {
 	r := io.Reader(os.Stdin)
 	if path != "" {
 		f, err := os.Open(path) //nolint:gosec // operator-provided path
@@ -436,7 +415,7 @@ func readSecret(path string) (string, error) {
 		defer func() { _ = f.Close() }()
 		r = f
 	} else if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) { //nolint:gosec // fd fits int
-		fmt.Fprint(os.Stderr, "Secret (input hidden): ")
+		fmt.Fprint(os.Stderr, prompt+" (input hidden): ")
 		b, err := term.ReadPassword(fd)
 		fmt.Fprintln(os.Stderr)
 		if err != nil {

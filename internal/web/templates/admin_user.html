@@ -1,0 +1,72 @@
+{{define "content"}}{{$u := .Data.User}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/users">{{.T "nav.users"}}</a> › <span aria-current="page">{{$u.Username}}</span></nav>
+<h1>{{$u.Username}} {{if $u.Disabled}}<span class="badge st-failed">{{.T "users.disabled"}}</span>{{end}}</h1>
+<dl class="facts">
+  <div><dt>2FA</dt><dd>{{if $u.TOTPEnabled}}{{.T "users.2fa_on"}}{{else}}{{.T "users.2fa_off"}}{{end}}</dd></div>
+  <div><dt>{{.T "users.last_login"}}</dt><dd>{{time $u.LastLoginAt}}</dd></div>
+  <div><dt>{{.T "users.created"}}</dt><dd>{{time $u.CreatedAt}}</dd></div>
+  {{if $u.MustChangePassword}}<div><dt>{{.T "users.password"}}</dt><dd>{{.T "users.must_change"}}</dd></div>{{end}}
+</dl>
+
+<div class="grid2">
+<section class="card" aria-labelledby="edit-h">
+  <h2 id="edit-h">{{.T "users.profile"}}</h2>
+  <form method="post" action="/admin/users/{{$u.ID}}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    {{template "user_fields" .}}
+    <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="access-h">
+  <h2 id="access-h">{{.T "users.access"}}</h2>
+  {{if $u.IsAdmin}}<p class="muted">{{.T "users.access_admin"}}</p>{{end}}
+  <form method="post" action="/admin/users/{{$u.ID}}/access" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <fieldset>
+      <legend class="visually-hidden">{{.T "users.access"}}</legend>
+      {{range .Data.Accounts}}
+      <div class="check"><input id="a{{.ID}}" name="account_id" type="checkbox" value="{{.ID}}"{{if has $.Data.Assigned .ID}} checked{{end}}>
+        <label for="a{{.ID}}">{{.Email}} <span class="muted">({{.ServerName}})</span></label></div>
+      {{else}}<p class="muted">{{$.T "dash.no_accounts_admin"}}</p>{{end}}
+    </fieldset>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+</div>
+
+<div class="grid2">
+<section class="card" aria-labelledby="pw-h">
+  <h2 id="pw-h">{{.T "users.reset_password"}}</h2>
+  <form method="post" action="/admin/users/{{$u.ID}}/password" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="password">{{.T "users.temp_password"}}</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="pw-hint">
+    <p id="pw-hint" class="hint">{{.T "users.temp_password_hint"}}</p>
+    <div><button class="btn" type="submit">{{.T "users.reset_password"}}</button></div>
+  </form>
+</section>
+
+<section class="card danger-zone" aria-labelledby="danger-h">
+  <h2 id="danger-h">{{.T "form.danger"}}</h2>
+  {{if $u.TOTPEnabled}}
+  <form method="post" action="/admin/users/{{$u.ID}}/reset-2fa" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{.T "users.reset_2fa"}}</button>
+  </form>
+  {{end}}
+  {{if not .Data.Self}}
+  <form method="post" action="/admin/users/{{$u.ID}}/{{if $u.Disabled}}enable{{else}}disable{{end}}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{if $u.Disabled}}{{.T "users.enable"}}{{else}}{{.T "users.disable"}}{{end}}</button>
+  </form>
+  <form method="post" action="/admin/users/{{$u.ID}}/delete" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn danger" type="submit">{{.T "users.delete"}}</button>
+  </form>
+  {{else}}
+  <p class="muted">{{.T "users.self_hint"}}</p>
+  {{end}}
+</section>
+</div>
+{{end}}

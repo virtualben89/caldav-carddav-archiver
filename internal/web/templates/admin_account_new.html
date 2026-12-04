@@ -1,0 +1,20 @@
+{{define "content"}}{{$f := .Data.Form}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/accounts">{{.T "nav.accounts"}}</a> › <span aria-current="page">{{.T "acc.add"}}</span></nav>
+<h1>{{.T "acc.add"}}</h1>
+{{if .Data.Servers}}
+<form method="post" action="/admin/accounts/new" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <label for="server_id">{{.T "acc.server"}}</label>
+  <select id="server_id" name="server_id" required>
+    {{range .Data.Servers}}<option value="{{.ID}}"{{if eq .ID $f.ServerID}} selected{{end}}>{{.Name}} ({{.BaseURL}})</option>{{end}}
+  </select>
+  {{template "account_fields" .}}
+  <label for="secret">{{.T "acc.secret"}}</label>
+  <input id="secret" name="secret" type="password" autocomplete="new-password" required maxlength="4096" aria-describedby="secret-hint">
+  <p id="secret-hint" class="hint">{{.T "acc.secret_hint"}}</p>
+  <div><button class="btn primary" type="submit">{{.T "form.create"}}</button></div>
+</form>
+{{else}}
+<p class="empty">{{.T "acc.need_server"}} <a href="/admin/servers/new">{{.T "srv.add"}}</a></p>
+{{end}}
+{{end}}

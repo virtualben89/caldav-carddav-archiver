@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="titlebar"><h1>{{.T "nav.users"}}</h1><a class="btn primary" href="/admin/users/new">{{.T "users.add"}}</a></div>
+<div class="table-wrap"><table>
+  <thead><tr>
+    <th scope="col">{{.T "users.username"}}</th><th scope="col">{{.T "users.display_name"}}</th><th scope="col">{{.T "users.role"}}</th>
+    <th scope="col">2FA</th><th scope="col">{{.T "users.state"}}</th><th scope="col">{{.T "users.last_login"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data}}
+    <tr>
+      <td><a href="/admin/users/{{.ID}}">{{.Username}}</a></td><td>{{.DisplayName}}</td><td>{{$.T (printf "role.%s" .Role)}}</td>
+      <td>{{if .TOTPEnabled}}<span class="badge st-success">{{$.T "users.2fa_on"}}</span>{{else}}<span class="badge muted">{{$.T "users.2fa_off"}}</span>{{end}}</td>
+      <td>{{if .Disabled}}<span class="badge st-failed">{{$.T "users.disabled"}}</span>{{else}}{{$.T "users.active"}}{{end}}</td>
+      <td>{{time .LastLoginAt}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}

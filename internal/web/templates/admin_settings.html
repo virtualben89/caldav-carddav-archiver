@@ -1,0 +1,26 @@
+{{define "content"}}
+<h1>{{.T "nav.settings"}}</h1>
+<section class="card" aria-labelledby="sec-h">
+  <h2 id="sec-h">{{.T "settings.security"}}</h2>
+  <form method="post" action="/admin/settings" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <div class="check">
+      <input id="require_2fa" name="require_2fa" type="checkbox" value="1"{{if .Data.Require2FA}} checked{{end}} aria-describedby="r2fa-hint">
+      <label for="require_2fa">{{.T "settings.require_2fa"}}</label>
+    </div>
+    <p id="r2fa-hint" class="hint">{{.T "settings.require_2fa_hint"}}</p>
+    <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+<section class="card" aria-labelledby="env-h">
+  <h2 id="env-h">{{.T "settings.env"}}</h2>
+  <p class="muted">{{.T "settings.env_hint"}}</p>
+  <dl class="facts">
+    <div><dt>{{.T "settings.instance"}}</dt><dd>{{.Data.Instance}}</dd></div>
+    <div><dt>{{.T "dash.interval"}}</dt><dd>{{dur .Data.SyncInterval}}</dd></div>
+    <div><dt>{{.T "settings.idle"}}</dt><dd>{{dur .Data.IdleTimeout}}</dd></div>
+    <div><dt>{{.T "settings.max_age"}}</dt><dd>{{dur .Data.MaxAge}}</dd></div>
+    <div><dt>{{.T "dash.scheduler"}}</dt><dd>{{if .Data.Scheduler}}{{.T "dash.scheduler_on"}}{{else}}{{.T "dash.scheduler_off"}}{{end}}</dd></div>
+  </dl>
+</section>
+{{end}}

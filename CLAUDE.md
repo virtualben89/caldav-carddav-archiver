@@ -4,16 +4,17 @@ One-way CalDAV/CardDAV archive. Go single static binary, server-rendered UI (htm
 
 ## Layout
 
-- `cmd/archiver` – entrypoint; `serve`, `healthcheck`, `version`, `migrate`, `server`, `account`, `sync`, `rotate-key` (`cli.go`)
+- `cmd/archiver` – entrypoint; `serve`, `healthcheck`, `version`, `migrate`, `server`, `account`, `sync`, `rotate-key` (`cli.go`), `user` (`user.go`: first admin + recovery)
+- `internal/auth` – Argon2id (PHC) passwords, TOTP (RFC 6238), recovery codes, in-memory login throttle
 - `internal/config` – env config (`NAME` / `NAME_FILE`)
 - `internal/db` – pgx pool + embedded migrator (`migrations/NNNN_*.sql`, never edit an applied file, add a new one)
-- `internal/store` – all SQL (servers, accounts, archive, sync runs, audit log); never hard-deletes archive data
-- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>`
+- `internal/store` – all SQL (servers, accounts, archive, sync runs, audit log, users/sessions/settings in `users.go`); never hard-deletes archive data. Archive reads for the UI live in `browse.go` and always take a `Viewer` (RBAC filter in SQL; unassigned = `ErrNotFound`)
+- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>` and `users:<id>:totp`
 - `internal/dav` – read-only CalDAV/CardDAV client (single origin, size/depth limits); `dav/davtest` in-memory fake server for tests
 - `internal/extract` – iCalendar/vCard field extraction (tolerant own parser)
 - `internal/syncer` – per-account sync (advisory lock, versioning, safety guard); `internal/scheduler` – periodic runs in `serve`
 - `internal/dbtest` – per-test Postgres schema for integration tests
-- `internal/web` – HTTP server, middleware, handlers, embedded `templates/` and `static/`
+- `internal/web` – HTTP server, middleware, handlers (`h_*.go`), sessions/CSRF/authz (`session.go`: `need(level, handler)`), embedded `templates/` (`layout.html` + `partials.html` + one file per page) and `static/` (content-hashed URLs)
 - `internal/i18n` – catalogs in `locales/en.json`, `locales/de.json`
 
 ## Commands
@@ -29,7 +30,9 @@ Integration tests (`-tags integration`) need Postgres and Stalwart. Local stack:
 - Conventional Commits (release-please derives versions from them); squash merge.
 - No CDN or external assets; vendor with pinned version and license. CSP forbids inline script/style: no `style=`, no `<script>` bodies, no `hx-on`/eval.
 - Every UI string goes through i18n with both `en` and `de` keys (a test enforces identical keys).
-- Every handler that exposes archive data performs an explicit RBAC check (admin sees all, user only assigned accounts) and has a test for it.
+- Every handler that exposes archive data performs an explicit RBAC check (admin sees all, user only assigned accounts) and has a test for it. Register routes with `need(lvUser|lvAdmin, ...)`; read archive data only via the `Visible*` store functions; extend the RBAC matrix in `internal/web/integration_test.go`.
+- State changes are POST only and need the CSRF token (`csrf_token` field or `X-CSRF-Token` header); every change is audited (`store.Audit`, actor `user.Actor()`).
+- New page templates need sample data in `render_test.go` (renders every page in en + de and fails on missing keys).
 - Secrets (passwords, API keys, master key, DB URL) are never logged or put in error messages; config via env or `_FILE`.
 - Parse untrusted DAV/XML/iCal/vCard input with size and depth limits.
 - Tests are required for new logic; `go test -race ./...` and `golangci-lint run` must pass.

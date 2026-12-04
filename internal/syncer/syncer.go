@@ -174,6 +174,16 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string)
 	return sum, nil
 }
 
+// Running reports whether any process currently holds the account's sync lock.
+func (s *Syncer) Running(ctx context.Context, accountID int64) (bool, error) {
+	var held bool
+	// pg_advisory_lock(int4, int4) appears as classid=key1, objid=key2, objsubid=2.
+	err := s.st.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted
+		AND classid=$1::bigint::oid AND objid=$2::bigint::oid AND objsubid=2 AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))`,
+		lockNamespace, accountID).Scan(&held)
+	return held, err
+}
+
 // Client builds a DAV client for an account (also used by "account test").
 func (s *Syncer) Client(acc store.Account, srv store.Server) (*dav.Client, error) {
 	secret, err := acc.Secret(s.box)

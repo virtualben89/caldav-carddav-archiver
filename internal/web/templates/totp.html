@@ -1,0 +1,14 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{.T "totp.title"}}</h1>
+  <p>{{.T "totp.intro"}}</p>
+  <form method="post" action="/login/2fa" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="next" value="{{.Data.Next}}">
+    <label for="code">{{.T "totp.code"}}</label>
+    <input id="code" name="code" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required maxlength="64" autofocus aria-describedby="code-hint">
+    <p id="code-hint" class="hint">{{.T "totp.hint"}}</p>
+    <button class="btn primary" type="submit">{{.T "totp.submit"}}</button>
+  </form>
+</section>
+{{end}}

@@ -12,6 +12,9 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
 func newTestServer(t *testing.T, o Options) *Server {
@@ -93,10 +96,10 @@ func TestSecurityHeaders(t *testing.T) {
 func TestLandingLanguage(t *testing.T) {
 	s := newTestServer(t, Options{})
 	for accept, want := range map[string]string{
-		"de-DE,de;q=0.9": "Im Aufbau",
-		"en-US":          "Under construction",
-		"":               "Under construction",
-		"fr":             "Under construction",
+		"de-DE,de;q=0.9": "Nicht konfiguriert",
+		"en-US":          "Not configured",
+		"":               "Not configured",
+		"fr":             "Not configured",
 	} {
 		req := newReq("/", nil)
 		if accept != "" {
@@ -116,6 +119,123 @@ func TestStaticAndNotFound(t *testing.T) {
 	}
 	if rec := do(s, newReq("/nope", nil)); rec.Code != 404 {
 		t.Fatalf("got %d", rec.Code)
+	}
+}
+
+func TestStaticCaching(t *testing.T) {
+	s := newTestServer(t, Options{})
+	u := s.staticURL("app.css")
+	rec := do(s, newReq(u, nil))
+	if rec.Code != 200 || rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("%s: %d %v", u, rec.Code, rec.Header())
+	}
+	etag := rec.Header().Get("ETag")
+	// Without (or with a stale) hash: revalidate; If-None-Match gives 304.
+	req := newReq("/static/app.css", nil)
+	req.Header.Set("If-None-Match", etag)
+	rec = do(s, req)
+	if rec.Code != 304 || !strings.Contains(rec.Header().Get("Cache-Control"), "must-revalidate") {
+		t.Fatalf("revalidation: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(s, newReq("/static/nope.js", nil)); rec.Code != 404 {
+		t.Fatalf("missing asset: %d", rec.Code)
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	s := newTestServer(t, Options{TrustedProxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}})
+	for _, tc := range []struct{ peer, xff, want string }{
+		{"203.0.113.9:1", "1.2.3.4", "203.0.113.9"},             // untrusted peer: header ignored
+		{"10.0.0.1:1", "1.2.3.4", "1.2.3.4"},                    // trusted proxy
+		{"10.0.0.1:1", "6.6.6.6, 1.2.3.4, 10.0.0.2", "1.2.3.4"}, // rightmost untrusted hop, spoofed left part ignored
+		{"10.0.0.1:1", "", "10.0.0.1"},
+		{"10.0.0.1:1", "garbage", "10.0.0.1"},
+		{"[::ffff:10.0.0.1]:1", "2001:db8::1", "2001:db8::1"},
+	} {
+		req := newReq("/", nil)
+		req.RemoteAddr = tc.peer
+		if tc.xff != "" {
+			req.Header.Set("X-Forwarded-For", tc.xff)
+		}
+		if got := s.clientIP(req); got != tc.want {
+			t.Errorf("%+v: got %s", tc, got)
+		}
+	}
+}
+
+func TestSessionValid(t *testing.T) {
+	now := time.Now()
+	idle := 2 * time.Hour
+	for name, tc := range map[string]struct {
+		lastSeen, expires time.Time
+		want              bool
+	}{
+		"fresh":            {now.Add(-time.Minute), now.Add(time.Hour), true},
+		"idle expired":     {now.Add(-idle - time.Second), now.Add(time.Hour), false},
+		"absolute expired": {now.Add(-time.Minute), now.Add(-time.Second), false},
+	} {
+		if got := sessionValid(store.Session{LastSeenAt: tc.lastSeen, ExpiresAt: tc.expires}, now, idle); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestCSRFAndOrigin(t *testing.T) {
+	s := newTestServer(t, Options{BaseURL: "https://archive.example"})
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
+	h := s.csrf(ok)
+	withAuth := func(r *http.Request) *http.Request {
+		return r.WithContext(context.WithValue(r.Context(), authKey, &Auth{Session: store.Session{CSRF: "secret-token"}}))
+	}
+	post := func(path, body string) *http.Request {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return r
+	}
+	for _, tc := range []struct {
+		name string
+		req  func() *http.Request
+		want int
+	}{
+		{"GET passes", func() *http.Request { return newReq("/x", nil) }, 204},
+		{"token ok", func() *http.Request { return withAuth(post("/x", "csrf_token=secret-token")) }, 204},
+		{"header token ok", func() *http.Request {
+			r := withAuth(post("/x", ""))
+			r.Header.Set("X-CSRF-Token", "secret-token")
+			return r
+		}, 204},
+		{"missing token", func() *http.Request { return withAuth(post("/x", "")) }, 403},
+		{"wrong token", func() *http.Request { return withAuth(post("/x", "csrf_token=nope")) }, 403},
+		{"cross-site fetch metadata", func() *http.Request {
+			r := withAuth(post("/x", "csrf_token=secret-token"))
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			return r
+		}, 403},
+		{"foreign origin", func() *http.Request {
+			r := withAuth(post("/x", "csrf_token=secret-token"))
+			r.Header.Set("Origin", "https://evil.example")
+			return r
+		}, 403},
+		{"same origin", func() *http.Request {
+			r := withAuth(post("/x", "csrf_token=secret-token"))
+			r.Header.Set("Origin", "https://archive.example")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			return r
+		}, 204},
+		{"login without session", func() *http.Request { return post("/login", "") }, 204},
+		{"login cross-site", func() *http.Request {
+			r := post("/login", "")
+			r.Header.Set("Origin", "https://evil.example")
+			return r
+		}, 403},
+		{"other POST without session", func() *http.Request { return post("/logout", "") }, 403},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, tc.req())
+		if rec.Code != tc.want {
+			t.Errorf("%s: %d want %d", tc.name, rec.Code, tc.want)
+		}
 	}
 }
 

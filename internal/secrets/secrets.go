@@ -94,3 +94,8 @@ func (b *Box) Decrypt(ciphertext []byte, keyID string, aad []byte) ([]byte, erro
 func AccountAAD(accountID int64, column string) []byte {
 	return fmt.Appendf(nil, "archive_accounts:%d:%s", accountID, column)
 }
+
+// UserAAD binds a secret to a users row and column (e.g. "totp").
+func UserAAD(userID int64, column string) []byte {
+	return fmt.Appendf(nil, "users:%d:%s", userID, column)
+}

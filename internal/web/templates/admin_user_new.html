@@ -1,0 +1,15 @@
+{{define "content"}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/users">{{.T "nav.users"}}</a> › <span aria-current="page">{{.T "users.add"}}</span></nav>
+<h1>{{.T "users.add"}}</h1>
+<form method="post" action="/admin/users/new" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <label for="username">{{.T "users.username"}}</label>
+  <input id="username" name="username" required maxlength="64" pattern="[A-Za-z0-9._@\-]{1,64}" autocapitalize="none" spellcheck="false" autocomplete="off" value="{{.Data.User.Username}}" aria-describedby="un-hint">
+  <p id="un-hint" class="hint">{{.T "users.username_hint"}}</p>
+  {{template "user_fields" .}}
+  <label for="password">{{.T "users.temp_password"}}</label>
+  <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256" aria-describedby="pw-hint">
+  <p id="pw-hint" class="hint">{{.T "users.temp_password_hint"}}</p>
+  <div><button class="btn primary" type="submit">{{.T "form.create"}}</button></div>
+</form>
+{{end}}

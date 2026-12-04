@@ -430,17 +430,30 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A web user with a TOTP secret (AAD users:<id>:totp) is rotated too.
+	uid, err := e.st.CreateUser(ctx, "test", store.User{Username: "u", Role: store.RoleAdmin, PasswordHash: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetPendingTOTP(ctx, e.box, uid, []byte("totp-secret-bytes-20")); err != nil {
+		t.Fatal(err)
+	}
+
 	// Rotation: new key + old key -> all rows re-encrypted, old key no longer needed.
 	newKey := bytes.Repeat([]byte{9}, 32)
 	rot, _ := secrets.New(newKey, bytes.Repeat([]byte{7}, 32))
 	n, err := e.st.RotateSecrets(ctx, "test", rot)
-	if err != nil || n != 1 {
+	if err != nil || n != 2 {
 		t.Fatalf("rotated %d, %v", n, err)
 	}
 	onlyNew, _ := secrets.New(newKey)
 	a, _ := e.st.GetAccount(ctx, e.acc)
 	if s, err := a.Secret(onlyNew); err != nil || s != "s3cret-pw" {
 		t.Fatalf("after rotation: %q %v", s, err)
+	}
+	u, _ := e.st.GetUser(ctx, uid)
+	if s, err := u.TOTPSecret(onlyNew); err != nil || string(s) != "totp-secret-bytes-20" {
+		t.Fatalf("TOTP after rotation: %q %v", s, err)
 	}
 	if n, _ := e.st.RotateSecrets(ctx, "test", rot); n != 0 {
 		t.Fatal("second rotation must be a no-op")

@@ -1,0 +1,54 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"historyCacheSize":0}'>
+<meta name="color-scheme" content="light dark">
+<title>{{.T .Title}} · {{.Instance}}</title>
+<link rel="stylesheet" href="{{static "app.css"}}">
+<script src="{{static "htmx.min.js"}}" defer></script>
+</head>
+<body{{if .CSRF}} hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'{{end}}>
+<a class="skip" href="#main">{{.T "nav.skip"}}</a>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="/">{{.Instance}}</a>
+    {{if .FullNav}}
+    <nav aria-label="{{.T "nav.main"}}">
+      <ul class="nav">
+        <li><a href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>{{.T "nav.dashboard"}}</a></li>
+        <li><a href="/archive"{{if .Active "/archive"}} aria-current="page"{{end}}>{{.T "nav.archive"}}</a></li>
+        {{if .Admin}}
+        <li><a href="/admin/accounts"{{if .Active "/admin/accounts"}} aria-current="page"{{end}}>{{.T "nav.accounts"}}</a></li>
+        <li><a href="/admin/servers"{{if .Active "/admin/servers"}} aria-current="page"{{end}}>{{.T "nav.servers"}}</a></li>
+        <li><a href="/admin/users"{{if .Active "/admin/users"}} aria-current="page"{{end}}>{{.T "nav.users"}}</a></li>
+        <li><a href="/admin/settings"{{if .Active "/admin/settings"}} aria-current="page"{{end}}>{{.T "nav.settings"}}</a></li>
+        {{end}}
+      </ul>
+    </nav>
+    {{end}}
+    {{if .User}}
+    <div class="userbox">
+      {{if .FullNav}}<a href="/profile"{{if .Active "/profile"}} aria-current="page"{{end}}>{{.User.Name}}</a>{{else}}<span>{{.User.Name}}</span>{{end}}
+      <form method="post" action="/logout" class="inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <button type="submit" class="btn small">{{.T "nav.logout"}}</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
+</header>
+<main id="main" class="wrap">
+{{with .Flash}}<p class="flash ok" role="status">{{.}}</p>{{end}}
+{{with .FlashErr}}<p class="flash err" role="alert">{{.}}</p>{{end}}
+{{with .Error}}<p class="flash err" role="alert">{{$.T .}}</p>{{end}}
+{{template "content" .}}
+</main>
+<footer class="wrap footer">
+  <span>{{.T "app.name"}} {{.Version}}</span>
+  <span>{{.T "footer.license"}}</span>
+</footer>
+</body>
+</html>
+{{end}}

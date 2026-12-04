@@ -41,6 +41,23 @@ type Config struct {
 
 	DAVMaxResponseBytes int64
 	DAVMaxResourceBytes int64
+
+	// Web UI
+	CookieSecure       string        // auto, true or false
+	SessionIdleTimeout time.Duration // default 2h
+	SessionMaxAge      time.Duration // absolute session lifetime, default 24h
+	InstanceName       string        // UI title and TOTP issuer
+}
+
+// SecureCookies resolves CookieSecure: auto means "BaseURL is https".
+func (c *Config) SecureCookies() bool {
+	switch c.CookieSecure {
+	case "true":
+		return true
+	case "false":
+		return false
+	}
+	return strings.HasPrefix(c.BaseURL, "https://")
 }
 
 // Load reads the configuration using getenv (os.Getenv in production).
@@ -138,6 +155,38 @@ func Load(getenv func(string) string) (*Config, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, errors.New("ARCHIVER_BASE_URL: must be an absolute http(s) URL"))
 		}
+	}
+
+	c.CookieSecure = strings.ToLower(get("ARCHIVER_COOKIE_SECURE"))
+	switch c.CookieSecure {
+	case "":
+		c.CookieSecure = "auto"
+	case "auto", "true", "false":
+	default:
+		errs = append(errs, errors.New("ARCHIVER_COOKIE_SECURE: must be auto, true or false"))
+	}
+	dur := func(name string, def, lo time.Duration) time.Duration {
+		v := get(name)
+		if v == "" {
+			return def
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d < lo {
+			errs = append(errs, fmt.Errorf("%s: must be a Go duration >= %s", name, lo))
+		}
+		return d
+	}
+	c.SessionIdleTimeout = dur("ARCHIVER_SESSION_IDLE_TIMEOUT", 2*time.Hour, 5*time.Minute)
+	c.SessionMaxAge = dur("ARCHIVER_SESSION_MAX_AGE", 24*time.Hour, 5*time.Minute)
+	if c.SessionIdleTimeout > c.SessionMaxAge {
+		c.SessionIdleTimeout = c.SessionMaxAge
+	}
+	c.InstanceName = strings.TrimSpace(get("ARCHIVER_INSTANCE_NAME"))
+	if c.InstanceName == "" {
+		c.InstanceName = "caldav-carddav-archiver"
+	}
+	if len(c.InstanceName) > 64 {
+		errs = append(errs, errors.New("ARCHIVER_INSTANCE_NAME: at most 64 characters"))
 	}
 
 	return c, errors.Join(errs...)
