@@ -67,6 +67,7 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | `ARCHIVER_MASTER_KEY` | – | Base64 of 32 bytes, encrypts stored credentials (secret). Required for syncing and adding accounts |
 | `ARCHIVER_MASTER_KEY_OLD` | – | Previous master key, only for `rotate-key` (secret) |
 | `ARCHIVER_SYNC_INTERVAL` | `1h` | Default interval between syncs of an account (Go duration, ≥ 1m) |
+| `ARCHIVER_FULL_RESYNC_INTERVAL` | `24h` | How often each collection is fully re-listed to catch deletions a server's sync token misses (Go duration, `0` disables) |
 | `ARCHIVER_SYNC_CONCURRENCY` | `4` | Accounts synced in parallel by the scheduler |
 | `ARCHIVER_DELETE_GUARD_PERCENT` | `50` | Safety guard: never mark more than this % of a collection deleted in one sync … |
 | `ARCHIVER_DELETE_GUARD_MIN` | `10` | … when that is also more than this many items |

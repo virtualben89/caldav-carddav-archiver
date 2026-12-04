@@ -67,6 +67,7 @@ Jede Variable kann auch als `<NAME>_FILE` angegeben werden (Pfad zu einer Datei 
 | `ARCHIVER_MASTER_KEY` | – | Base64 von 32 Bytes, verschlüsselt gespeicherte Zugangsdaten (geheim). Nötig für Sync und neue Accounts |
 | `ARCHIVER_MASTER_KEY_OLD` | – | Vorheriger Master-Key, nur für `rotate-key` (geheim) |
 | `ARCHIVER_SYNC_INTERVAL` | `1h` | Standardabstand zwischen Syncs eines Accounts (Go-Duration, ≥ 1m) |
+| `ARCHIVER_FULL_RESYNC_INTERVAL` | `24h` | Wie oft jede Collection komplett neu aufgelistet wird, um Löschungen zu finden, die der Sync-Token des Servers übersieht (Go-Duration, `0` deaktiviert) |
 | `ARCHIVER_SYNC_CONCURRENCY` | `4` | Parallel synchronisierte Accounts im Scheduler |
 | `ARCHIVER_DELETE_GUARD_PERCENT` | `50` | Sicherheitssperre: nie mehr als diesen Anteil (%) einer Collection in einem Sync als gelöscht markieren … |
 | `ARCHIVER_DELETE_GUARD_MIN` | `10` | … wenn das zugleich mehr als so viele Einträge sind |

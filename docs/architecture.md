@@ -131,6 +131,10 @@ A sync never applies deletions when (a) a full listing returns 0 members while t
 
 Started by `serve` when DB and master key are configured. Every minute (+ jitter) it queries enabled accounts whose `last_sync_at + coalesce(sync_interval, ARCHIVER_SYNC_INTERVAL)` has passed and runs up to `ARCHIVER_SYNC_CONCURRENCY` in parallel (max 2 per source server). Shutdown cancels running syncs; their runs are still recorded.
 
+Full reconciliation: some servers (e.g. Stalwart) answer an unknown or reset sync token with an empty 207 instead of 403/409, so incremental syncs could miss deletions forever. Therefore every collection is fully listed (ETag listing, deletions derived from the diff) when `collections.last_full_sync_at` is empty or older than `ARCHIVER_FULL_RESYNC_INTERVAL` (default 24h, `0` disables), regardless of token/ctag equality. `last_full_sync_at` is only set when that pass completed (same rule as the sync token; a safety-guard block or fetch failure retries next run).
+
+Sync locking order: load account and server (no connection held) → per-server semaphore → acquire a pooled connection and try the per-account advisory lock (`ErrBusy` if taken). The pgx pool defaults to `max(ARCHIVER_SYNC_CONCURRENCY*2+4, 10)` connections unless the database URL sets `pool_max_conns`.
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer; Mailcow API mocked.

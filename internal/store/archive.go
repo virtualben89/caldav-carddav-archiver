@@ -22,6 +22,8 @@ type StoredCollection struct {
 	SyncToken string
 	CTag      string
 	Deleted   bool
+	// LastFullSyncAt is zero until a full reconciliation completed.
+	LastFullSyncAt time.Time
 }
 
 // RemoteCollection carries the server properties to persist.
@@ -32,14 +34,19 @@ type RemoteCollection struct {
 
 // Collections returns all archived collections of an account.
 func (s *Store) Collections(ctx context.Context, accountID int64) ([]StoredCollection, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, kind, href, sync_token, ctag, deleted_at IS NOT NULL
+	rows, err := s.Pool.Query(ctx, `SELECT id, kind, href, sync_token, ctag, deleted_at IS NOT NULL, last_full_sync_at
 		FROM collections WHERE account_id=$1 ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (StoredCollection, error) {
 		var c StoredCollection
-		return c, r.Scan(&c.ID, &c.Kind, &c.Href, &c.SyncToken, &c.CTag, &c.Deleted)
+		var last *time.Time
+		err := r.Scan(&c.ID, &c.Kind, &c.Href, &c.SyncToken, &c.CTag, &c.Deleted, &last)
+		if last != nil {
+			c.LastFullSyncAt = *last
+		}
+		return c, err
 	})
 }
 
@@ -61,9 +68,10 @@ func (s *Store) UpsertCollection(ctx context.Context, accountID int64, c RemoteC
 }
 
 // SetCollectionState stores the sync token and ctag after a collection was
-// fully processed.
-func (s *Store) SetCollectionState(ctx context.Context, id int64, syncToken, ctag string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE collections SET sync_token=$2, ctag=$3, last_seen_at=now() WHERE id=$1`, id, syncToken, ctag)
+// fully processed. full also records a completed full reconciliation.
+func (s *Store) SetCollectionState(ctx context.Context, id int64, syncToken, ctag string, full bool) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE collections SET sync_token=$2, ctag=$3, last_seen_at=now(),
+		last_full_sync_at = CASE WHEN $4 THEN now() ELSE last_full_sync_at END WHERE id=$1`, id, syncToken, ctag, full)
 	return err
 }
 

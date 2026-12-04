@@ -22,12 +22,22 @@ var migrationFS embed.FS
 // migrationLockID is the advisory lock key serializing concurrent migrators.
 const migrationLockID = 0x61726368 // "arch"
 
-// Open connects to url and verifies the connection. Errors never contain the
-// URL, which holds the database password.
-func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+// PoolSize is the default max pool size for a sync concurrency: syncs hold one
+// connection each (advisory lock) plus headroom for queries and the web UI.
+func PoolSize(syncConcurrency int) int32 {
+	return int32(max(syncConcurrency*2+4, 10)) //nolint:gosec // concurrency is validated <= 64
+}
+
+// Open connects to url and verifies the connection. The pool is sized from
+// syncConcurrency unless the URL sets pool_max_conns explicitly. Errors never
+// contain the URL, which holds the database password.
+func Open(ctx context.Context, url string, syncConcurrency int) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, errors.New("database URL is invalid")
+	}
+	if !strings.Contains(url, "pool_max_conns") {
+		cfg.MaxConns = PoolSize(syncConcurrency)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

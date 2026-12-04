@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -347,6 +348,58 @@ func TestLockAndFailures(t *testing.T) {
 	}
 	if _, err := e.sy.SyncAccount(ctx, e.acc, "test"); err == nil {
 		t.Fatal("disabled account synced")
+	}
+}
+
+func TestPeriodicFullResync(t *testing.T) {
+	e := setup(t)
+	e.sy = syncer.New(e.st, e.box, syncer.Options{FullResyncInterval: time.Hour, Logger: slog.New(slog.DiscardHandler)})
+	e.dav.Put(calHref, "a.ics", event("a", "A"))
+	e.sync("success")
+	if n := e.scalar(`SELECT count(*) FROM collections WHERE last_full_sync_at IS NOT NULL`); n != 2 {
+		t.Fatalf("first pass must record last_full_sync_at, got %d", n)
+	}
+
+	e.dav.ResetRequests()
+	e.sync("success")
+	if e.dav.CountRequests("PROPFIND "+calHref) != 0 {
+		t.Fatal("reconciliation not due: unchanged collection must be skipped")
+	}
+
+	// Due again: full listing even though the sync token is unchanged.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE collections SET last_full_sync_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	e.dav.ResetRequests()
+	e.sync("success")
+	if e.dav.CountRequests("PROPFIND "+calHref) != 1 {
+		t.Fatal("expected a full listing when reconciliation is due")
+	}
+	if n := e.scalar(`SELECT count(*) FROM collections WHERE last_full_sync_at > now() - interval '1 minute'`); n != 2 {
+		t.Fatalf("last_full_sync_at not advanced, got %d", n)
+	}
+}
+
+func TestWaitingSyncHoldsNoConnection(t *testing.T) {
+	e := setup(t)
+	e.sy = syncer.New(e.st, e.box, syncer.Options{PerServerConcurrency: 1, Logger: slog.New(slog.DiscardHandler)})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	acc, err := e.st.GetAccount(ctx, e.acc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Occupy the only slot of the server, then queue a sync behind it.
+	release := e.sy.HoldServerSlotForTest(acc.ServerID)
+	done := make(chan error, 1)
+	go func() { _, err := e.sy.SyncAccount(ctx, e.acc, "test"); done <- err }()
+	time.Sleep(300 * time.Millisecond)
+	if n := e.pool.Stat().AcquiredConns(); n != 0 {
+		t.Fatalf("waiting sync holds %d pooled connections", n)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 

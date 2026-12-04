@@ -26,7 +26,7 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		t.Skip("ARCHIVER_TEST_DATABASE_URL not set")
 	}
 	ctx := context.Background()
-	admin, err := db.Open(ctx, raw)
+	admin, err := db.Open(ctx, raw, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	q := u.Query()
 	q.Set("search_path", schema+",public") // extensions live in public
 	u.RawQuery = q.Encode()
-	pool, err := db.Open(ctx, u.String())
+	pool, err := db.Open(ctx, u.String(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

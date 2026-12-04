@@ -2,7 +2,43 @@
 
 package syncer
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestFullDue(t *testing.T) {
+	now := time.Now()
+	cases := []struct {
+		name     string
+		last     time.Time
+		interval time.Duration
+		want     bool
+	}{
+		{"never done", time.Time{}, time.Hour, true},
+		{"recent", now.Add(-time.Minute), time.Hour, false},
+		{"old", now.Add(-2 * time.Hour), time.Hour, true},
+		{"disabled, never done", time.Time{}, 0, false},
+		{"disabled, old", now.Add(-48 * time.Hour), 0, false},
+	}
+	for _, c := range cases {
+		if got := FullDue(c.last, c.interval, now); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestPlanForFullDue(t *testing.T) {
+	for _, c := range []struct{ sTok, sCTag, rTok, rCTag string }{
+		{"t1", "c1", "t1", "c1"}, // would be skip
+		{"t1", "c1", "t2", "c1"}, // would be sync
+		{"", "c1", "", "c1"},     // would be skip (ctag)
+	} {
+		if got := PlanFor(c.sTok, c.sCTag, c.rTok, c.rCTag, true); got != PlanFull {
+			t.Errorf("%+v: got %v want PlanFull", c, got)
+		}
+	}
+}
 
 func TestPlanFor(t *testing.T) {
 	cases := []struct {
@@ -21,7 +57,7 @@ func TestPlanFor(t *testing.T) {
 		{"server dropped token support, ctag changed", "t1", "c1", "", "c2", PlanFull},
 	}
 	for _, c := range cases {
-		if got := PlanFor(c.sTok, c.sCTag, c.rTok, c.rCTag); got != c.want {
+		if got := PlanFor(c.sTok, c.sCTag, c.rTok, c.rCTag, false); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
 	}

@@ -19,6 +19,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/term"
+
 	"github.com/virtualben89/caldav-carddav-archiver/internal/config"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/db"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
@@ -61,7 +63,7 @@ func setup(ctx context.Context, needKey, jsonLogs bool) (*app, error) {
 	if cfg.DatabaseURL == "" {
 		return a, nil
 	}
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.Open(ctx, cfg.DatabaseURL, cfg.SyncConcurrency)
 	if err != nil {
 		return nil, err
 	}
@@ -102,6 +104,7 @@ func (a *app) syncer() *syncer.Syncer {
 	return syncer.New(a.st, a.box, syncer.Options{
 		DeleteGuardPercent: a.cfg.DeleteGuardPercent,
 		DeleteGuardMin:     a.cfg.DeleteGuardMin,
+		FullResyncInterval: a.cfg.FullResyncInterval,
 		MaxResponseBytes:   a.cfg.DAVMaxResponseBytes,
 		MaxResourceBytes:   a.cfg.DAVMaxResourceBytes,
 		UserAgent:          "caldav-carddav-archiver/" + version,
@@ -432,8 +435,20 @@ func readSecret(path string) (string, error) {
 		}
 		defer func() { _ = f.Close() }()
 		r = f
-	} else if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		fmt.Fprint(os.Stderr, "secret (input is echoed; prefer piping or --secret-file): ")
+	} else if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) { //nolint:gosec // fd fits int
+		fmt.Fprint(os.Stderr, "Secret (input hidden): ")
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", errors.New("reading secret failed")
+		}
+		if len(b) > 4096 {
+			return "", errors.New("secret too long")
+		}
+		if len(b) == 0 {
+			return "", errors.New("empty secret: provide it on stdin or via --secret-file")
+		}
+		return string(b), nil
 	}
 	line, err := bufio.NewReaderSize(io.LimitReader(r, 4096), 4096).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {

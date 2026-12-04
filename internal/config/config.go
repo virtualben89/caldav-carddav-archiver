@@ -32,6 +32,8 @@ type Config struct {
 	SyncInterval    time.Duration // default interval between account syncs
 	SyncConcurrency int           // max accounts synced in parallel
 
+	FullResyncInterval time.Duration // full reconciliation per collection, 0 disables
+
 	// Archive safety guard: a sync never deletes more than DeleteGuardPercent
 	// of a collection's items when that is also more than DeleteGuardMin items.
 	DeleteGuardPercent int
@@ -85,6 +87,14 @@ func Load(getenv func(string) string) (*Config, error) {
 			errs = append(errs, errors.New("ARCHIVER_SYNC_INTERVAL: must be a Go duration >= 1m"))
 		}
 		c.SyncInterval = d
+	}
+	c.FullResyncInterval = 24 * time.Hour
+	if v := get("ARCHIVER_FULL_RESYNC_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			errs = append(errs, errors.New("ARCHIVER_FULL_RESYNC_INTERVAL: must be a Go duration >= 0 (0 disables)"))
+		}
+		c.FullResyncInterval = d
 	}
 	posInt := func(name string, def, upper int) int {
 		v := get(name)

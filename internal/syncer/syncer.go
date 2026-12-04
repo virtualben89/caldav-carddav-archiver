@@ -34,6 +34,7 @@ type Options struct {
 	UserAgent            string
 	AccountTimeout       time.Duration // overall deadline per account sync, default 30m
 	PerServerConcurrency int           // parallel account syncs per source server, default 2
+	FullResyncInterval   time.Duration // full reconciliation per collection; 0 disables
 	Logger               *slog.Logger
 }
 
@@ -91,6 +92,28 @@ func (s *Syncer) serverSem(id int64) chan struct{} {
 // (another goroutine or process). A returned Summary with status "failed"
 // is not an error; err is reserved for not being able to run at all.
 func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string) (*Summary, error) {
+	acc, err := s.st.GetAccount(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("account %d: %w", accountID, err)
+	}
+	if !acc.Enabled {
+		return nil, fmt.Errorf("account %d is disabled", accountID)
+	}
+	srv, err := s.st.GetServer(ctx, acc.ServerID)
+	if err != nil {
+		return nil, fmt.Errorf("server %d: %w", acc.ServerID, err)
+	}
+
+	// Wait for the per-server slot first, without holding a pooled connection,
+	// so queued syncs cannot exhaust the pool.
+	sem := s.serverSem(srv.ID)
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
 	conn, err := s.st.Pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -106,26 +129,6 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string)
 	defer func() {
 		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1, $2::int)", lockNamespace, accountID)
 	}()
-
-	acc, err := s.st.GetAccount(ctx, accountID)
-	if err != nil {
-		return nil, fmt.Errorf("account %d: %w", accountID, err)
-	}
-	if !acc.Enabled {
-		return nil, fmt.Errorf("account %d is disabled", accountID)
-	}
-	srv, err := s.st.GetServer(ctx, acc.ServerID)
-	if err != nil {
-		return nil, fmt.Errorf("server %d: %w", acc.ServerID, err)
-	}
-
-	sem := s.serverSem(srv.ID)
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 
 	// We hold the lock, so any "running" run is a leftover of a crash.
 	if err := s.st.FailStaleRuns(ctx, accountID); err != nil {
@@ -259,9 +262,19 @@ const (
 	PlanFull             // full ETag listing
 )
 
+// FullDue reports whether a full reconciliation is due: never done or older
+// than interval. interval <= 0 disables it.
+func FullDue(last time.Time, interval time.Duration, now time.Time) bool {
+	return interval > 0 && (last.IsZero() || now.Sub(last) >= interval)
+}
+
 // PlanFor decides the strategy from the stored and the current server state.
-func PlanFor(storedToken, storedCTag, remoteToken, remoteCTag string) Plan {
+// fullDue forces a full listing: some servers answer an unknown sync token
+// with an empty 207, which would hide deletions forever.
+func PlanFor(storedToken, storedCTag, remoteToken, remoteCTag string, fullDue bool) Plan {
 	switch {
+	case fullDue:
+		return PlanFull
 	case storedToken != "" && remoteToken != "" && storedToken == remoteToken:
 		return PlanSkip
 	case storedToken != "" && remoteToken != "":
@@ -293,14 +306,15 @@ func GuardDeletions(full bool, listed, active, toDelete, pct, minN int) error {
 func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Client, colID int64,
 	prev *store.StoredCollection, rc dav.Collection, sum *Summary) error {
 	var token, ctag string
+	var lastFull time.Time
 	if prev != nil {
-		token, ctag = prev.SyncToken, prev.CTag
+		token, ctag, lastFull = prev.SyncToken, prev.CTag, prev.LastFullSyncAt
 	}
 	items, err := s.st.ItemStates(ctx, colID)
 	if err != nil {
 		return err
 	}
-	plan := PlanFor(token, ctag, rc.SyncToken, rc.CTag)
+	plan := PlanFor(token, ctag, rc.SyncToken, rc.CTag, FullDue(lastFull, s.opts.FullResyncInterval, time.Now()))
 	log = log.With("collection", rc.Href)
 
 	var changed []dav.Resource
@@ -419,7 +433,7 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 	// Only a fully processed collection advances its sync state, so an
 	// interrupted or guarded sync is retried from the same point.
 	if complete {
-		if err := s.st.SetCollectionState(ctx, colID, newToken, rc.CTag); err != nil {
+		if err := s.st.SetCollectionState(ctx, colID, newToken, rc.CTag, full); err != nil {
 			return err
 		}
 	}

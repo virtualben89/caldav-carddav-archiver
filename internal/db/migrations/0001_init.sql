@@ -87,6 +87,7 @@ CREATE TABLE collections (
     components    text[] NOT NULL DEFAULT '{}',
     sync_token    text NOT NULL DEFAULT '',
     ctag          text NOT NULL DEFAULT '',
+    last_full_sync_at timestamptz,
     deleted_at    timestamptz,
     first_seen_at timestamptz NOT NULL DEFAULT now(),
     last_seen_at  timestamptz NOT NULL DEFAULT now(),
