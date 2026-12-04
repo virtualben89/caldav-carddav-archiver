@@ -8,7 +8,7 @@ A one-way **CalDAV/CardDAV archive**: it periodically pulls calendars, tasks and
 
 ## Status
 
-**Early development, milestone M0 (scaffold).** The server only starts, serves a landing page, `/healthz` and `/readyz`. There are no archive features yet. Do not use it for real data.
+**Early development, milestone M1 (sync engine, no web UI yet).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion marking, a scheduler in `serve`, and CLI commands to manage servers/accounts and sync. Archive contents can only be inspected in the database so far. Not ready for production data.
 
 ## Roadmap
 
@@ -38,7 +38,23 @@ docker compose up -d --build
 curl http://127.0.0.1:8080/healthz
 ```
 
-The app listens on `127.0.0.1:8080` only; put a reverse proxy in front (see `compose.traefik.example.yaml`). The database is on an internal network and not published.
+The app listens on `127.0.0.1:8080` only; put a reverse proxy in front (see `compose.traefik.example.yaml`). The database is on an internal network and not published. Migrations run automatically on start.
+
+### Archive an account (CLI)
+
+```sh
+arch() { docker compose exec -T app /archiver "$@"; }
+arch server add --kind stalwart --name mail --url https://mail.example.com
+# The password / app password is read from stdin, never from a flag:
+printf '%s\n' 'app-password' | arch account add --server 1 --email alice@example.com
+arch account test 1          # discovery only: lists the collections that will be archived
+arch sync --account 1        # sync now, prints a summary
+arch account list
+```
+
+Stalwart service-account mode: `--auth-mode service_account --username 'alice@example.com%archiver@example.com'` with the password of the `archiver` account (which needs the `impersonate` permission). The scheduler in `serve` syncs every enabled account each `ARCHIVER_SYNC_INTERVAL` (per-account `--interval` overrides). Other commands: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <command> --help` shows flags.
+
+Key rotation: set the new key as `ARCHIVER_MASTER_KEY`, the old one as `ARCHIVER_MASTER_KEY_OLD`, run `archiver rotate-key`, then remove the old key.
 
 ## Configuration
 
@@ -47,8 +63,16 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | Variable | Default | Description |
 |---|---|---|
 | `ARCHIVER_LISTEN_ADDR` | `:8080` | Listen address |
-| `ARCHIVER_DATABASE_URL` | – | PostgreSQL URL (secret). `/readyz` checks DB reachability when set |
-| `ARCHIVER_MASTER_KEY` | – | Base64 of 32 bytes, encrypts stored credentials (secret). Validated if set |
+| `ARCHIVER_DATABASE_URL` | – | PostgreSQL URL (secret). Required for everything but the landing page; `/readyz` pings the DB |
+| `ARCHIVER_MASTER_KEY` | – | Base64 of 32 bytes, encrypts stored credentials (secret). Required for syncing and adding accounts |
+| `ARCHIVER_MASTER_KEY_OLD` | – | Previous master key, only for `rotate-key` (secret) |
+| `ARCHIVER_SYNC_INTERVAL` | `1h` | Default interval between syncs of an account (Go duration, ≥ 1m) |
+| `ARCHIVER_FULL_RESYNC_INTERVAL` | `24h` | How often each collection is fully re-listed to catch deletions a server's sync token misses (Go duration, `0` disables) |
+| `ARCHIVER_SYNC_CONCURRENCY` | `4` | Accounts synced in parallel by the scheduler |
+| `ARCHIVER_DELETE_GUARD_PERCENT` | `50` | Safety guard: never mark more than this % of a collection deleted in one sync … |
+| `ARCHIVER_DELETE_GUARD_MIN` | `10` | … when that is also more than this many items |
+| `ARCHIVER_DAV_MAX_RESPONSE_MIB` | `50` | Max size of one DAV response |
+| `ARCHIVER_DAV_MAX_RESOURCE_MIB` | `10` | Max size of one event/task/contact |
 | `ARCHIVER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `ARCHIVER_TRUSTED_PROXIES` | – | Comma-separated CIDRs whose `X-Forwarded-*` headers are trusted |
 | `ARCHIVER_BASE_URL` | – | Public URL, e.g. `https://archive.example.com` |
@@ -57,12 +81,14 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 
 - Distroless nonroot image, read-only root filesystem, all capabilities dropped, `no-new-privileges`.
 - Strict CSP without inline script/style, no third-party assets; HSTS only behind TLS.
-- Secrets only via environment or `_FILE`, never logged.
+- Secrets only via environment or `_FILE`, never logged. DAV credentials are stored AES-256-GCM encrypted.
+- The DAV client only talks to the configured server origin (no cross-host redirects), verifies TLS by default and caps response sizes and XML depth.
+- Archive safety: nothing is ever hard-deleted; mass deletions and vanished collections are held back by a guard (see [docs/architecture.md](docs/architecture.md)).
 - Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Quick: `make test lint build`.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Quick: `make test lint build`. Integration tests (Postgres + Stalwart): `make test-integration`, see [CLAUDE.md](CLAUDE.md).
 
 ## License
 

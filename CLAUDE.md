@@ -4,14 +4,23 @@ One-way CalDAV/CardDAV archive. Go single static binary, server-rendered UI (htm
 
 ## Layout
 
-- `cmd/archiver` – entrypoint, subcommands `serve`, `healthcheck`, `version`
+- `cmd/archiver` – entrypoint; `serve`, `healthcheck`, `version`, `migrate`, `server`, `account`, `sync`, `rotate-key` (`cli.go`)
 - `internal/config` – env config (`NAME` / `NAME_FILE`)
+- `internal/db` – pgx pool + embedded migrator (`migrations/NNNN_*.sql`, never edit an applied file, add a new one)
+- `internal/store` – all SQL (servers, accounts, archive, sync runs, audit log); never hard-deletes archive data
+- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>`
+- `internal/dav` – read-only CalDAV/CardDAV client (single origin, size/depth limits); `dav/davtest` in-memory fake server for tests
+- `internal/extract` – iCalendar/vCard field extraction (tolerant own parser)
+- `internal/syncer` – per-account sync (advisory lock, versioning, safety guard); `internal/scheduler` – periodic runs in `serve`
+- `internal/dbtest` – per-test Postgres schema for integration tests
 - `internal/web` – HTTP server, middleware, handlers, embedded `templates/` and `static/`
 - `internal/i18n` – catalogs in `locales/en.json`, `locales/de.json`
 
 ## Commands
 
-`make test` (race) · `make lint` · `make vuln` · `make build` · `make docker` · `make run`
+`make test` (race) · `make test-integration` · `make lint` · `make vuln` · `make build` · `make docker` · `make run`
+
+Integration tests (`-tags integration`) need Postgres and Stalwart. Local stack: `~/stacks/stalwart-test/compose.yaml` (`sudo docker compose up -d` there; Postgres 127.0.0.1:15432, Stalwart 127.0.0.1:18081, admin via `STALWART_RECOVERY_ADMIN`). `make test-integration` uses those defaults; override with `ARCHIVER_TEST_DATABASE_URL`, `ARCHIVER_TEST_STALWART_URL`, `ARCHIVER_TEST_STALWART_ADMIN` (`user:password`). Without them the tests skip. Each test gets its own schema; Stalwart tests create a random domain + users via JMAP (`x:Domain/set`, `x:Account/set`). CI job `integration` does the same with `docker run`. Lint with the tag too: `golangci-lint run --build-tags integration`.
 
 ## Rules
 

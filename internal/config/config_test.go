@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -20,6 +21,44 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.ListenAddr != ":8080" || c.MasterKey != nil || c.LogLevel != slog.LevelInfo {
 		t.Fatalf("unexpected defaults: %+v", c)
+	}
+	if c.SyncInterval != time.Hour || c.SyncConcurrency != 4 || c.DeleteGuardPercent != 50 ||
+		c.DeleteGuardMin != 10 || c.DAVMaxResponseBytes != 50<<20 || c.DAVMaxResourceBytes != 10<<20 {
+		t.Fatalf("unexpected sync defaults: %+v", c)
+	}
+}
+
+func TestFullResyncInterval(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.FullResyncInterval != 24*time.Hour {
+		t.Fatalf("default: %v %v", c, err)
+	}
+	for v, want := range map[string]time.Duration{"0": 0, "6h": 6 * time.Hour} {
+		c, err := Load(env(map[string]string{"ARCHIVER_FULL_RESYNC_INTERVAL": v}))
+		if err != nil || c.FullResyncInterval != want {
+			t.Errorf("%s: got %v, %v", v, c.FullResyncInterval, err)
+		}
+	}
+	for _, v := range []string{"-1h", "daily"} {
+		if _, err := Load(env(map[string]string{"ARCHIVER_FULL_RESYNC_INTERVAL": v})); err == nil {
+			t.Errorf("%s: expected error", v)
+		}
+	}
+}
+
+func TestSyncValues(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	c, err := Load(env(map[string]string{
+		"ARCHIVER_SYNC_INTERVAL":        "30m",
+		"ARCHIVER_SYNC_CONCURRENCY":     "2",
+		"ARCHIVER_DELETE_GUARD_PERCENT": "20",
+		"ARCHIVER_MASTER_KEY_OLD":       key,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SyncInterval != 30*time.Minute || c.SyncConcurrency != 2 || c.DeleteGuardPercent != 20 || len(c.MasterKeyOld) != 32 {
+		t.Fatalf("unexpected: %+v", c)
 	}
 }
 
@@ -48,6 +87,11 @@ func TestInvalid(t *testing.T) {
 		"bad level":      {"ARCHIVER_LOG_LEVEL": "loud"},
 		"bad cidr":       {"ARCHIVER_TRUSTED_PROXIES": "nope"},
 		"bad url":        {"ARCHIVER_BASE_URL": "ftp://x"},
+		"short interval": {"ARCHIVER_SYNC_INTERVAL": "10s"},
+		"bad interval":   {"ARCHIVER_SYNC_INTERVAL": "hourly"},
+		"zero workers":   {"ARCHIVER_SYNC_CONCURRENCY": "0"},
+		"guard > 100":    {"ARCHIVER_DELETE_GUARD_PERCENT": "101"},
+		"bad old key":    {"ARCHIVER_MASTER_KEY_OLD": "!!!"},
 	} {
 		if _, err := Load(env(m)); err == nil {
 			t.Errorf("%s: expected error", name)

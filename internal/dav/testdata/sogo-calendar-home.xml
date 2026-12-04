@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:" xmlns:a="urn:ietf:params:xml:ns:caldav" xmlns:b="http://calendarserver.org/ns/" xmlns:c="http://apple.com/ns/ical/" xmlns:d="urn:ietf:params:xml:ns:carddav">
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/></D:resourcetype>
+        <D:displayname>Calendar</D:displayname>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/personal/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:calendar/><a:schedule-calendar/></D:resourcetype>
+        <D:displayname>Personal Calendar</D:displayname>
+        <a:calendar-description>Mein Kalender</a:calendar-description>
+        <c:calendar-color>#AAAAAAFF</c:calendar-color>
+        <a:supported-calendar-component-set><a:comp name="VEVENT"/><a:comp name="VTODO"/></a:supported-calendar-component-set>
+        <b:getctag>1733312345</b:getctag>
+        <D:sync-token>1733312345</D:sync-token>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/tasks-only/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:calendar/></D:resourcetype>
+        <D:displayname>Tasks</D:displayname>
+        <a:supported-calendar-component-set><a:comp name="VTODO"/></a:supported-calendar-component-set>
+        <b:getctag>1733300000</b:getctag>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/journal/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:calendar/></D:resourcetype>
+        <D:displayname>Journal</D:displayname>
+        <a:supported-calendar-component-set><a:comp name="VJOURNAL"/></a:supported-calendar-component-set>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/inbox/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:schedule-inbox/></D:resourcetype>
+        <D:displayname>Inbox</D:displayname>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/outbox/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:schedule-outbox/></D:resourcetype>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/holidays/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><b:subscribed/></D:resourcetype>
+        <D:displayname>Holidays (web)</D:displayname>
+      </D:prop>
+    </D:propstat>
+  </D:response>
+  <D:response>
+    <D:href>/SOGo/dav/alice%40example.com/Calendar/no-components/</D:href>
+    <D:propstat>
+      <D:status>HTTP/1.1 200 OK</D:status>
+      <D:prop>
+        <D:resourcetype><D:collection/><a:calendar/></D:resourcetype>
+        <D:displayname>Legacy</D:displayname>
+      </D:prop>
+    </D:propstat>
+    <D:propstat>
+      <D:status>HTTP/1.1 404 Not Found</D:status>
+      <D:prop><a:supported-calendar-component-set/><c:calendar-color/></D:prop>
+    </D:propstat>
+  </D:response>
+</D:multistatus>

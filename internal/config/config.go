@@ -13,7 +13,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds all runtime settings.
@@ -24,6 +26,21 @@ type Config struct {
 	LogLevel       slog.Level
 	TrustedProxies []netip.Prefix
 	BaseURL        string
+
+	MasterKeyOld []byte // secret, only used by rotate-key
+
+	SyncInterval    time.Duration // default interval between account syncs
+	SyncConcurrency int           // max accounts synced in parallel
+
+	FullResyncInterval time.Duration // full reconciliation per collection, 0 disables
+
+	// Archive safety guard: a sync never deletes more than DeleteGuardPercent
+	// of a collection's items when that is also more than DeleteGuardMin items.
+	DeleteGuardPercent int
+	DeleteGuardMin     int
+
+	DAVMaxResponseBytes int64
+	DAVMaxResourceBytes int64
 }
 
 // Load reads the configuration using getenv (os.Getenv in production).
@@ -44,17 +61,57 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 	c.DatabaseURL = get("ARCHIVER_DATABASE_URL")
 
-	if mk := get("ARCHIVER_MASTER_KEY"); mk != "" {
+	masterKey := func(name string) []byte {
+		mk := get(name)
+		if mk == "" {
+			return nil
+		}
 		key, err := base64.StdEncoding.DecodeString(mk)
 		switch {
 		case err != nil:
-			errs = append(errs, errors.New("ARCHIVER_MASTER_KEY: not valid base64"))
+			errs = append(errs, fmt.Errorf("%s: not valid base64", name))
 		case len(key) != 32:
-			errs = append(errs, fmt.Errorf("ARCHIVER_MASTER_KEY: must decode to 32 bytes, got %d", len(key)))
+			errs = append(errs, fmt.Errorf("%s: must decode to 32 bytes, got %d", name, len(key)))
 		default:
-			c.MasterKey = key
+			return key
 		}
+		return nil
 	}
+	c.MasterKey = masterKey("ARCHIVER_MASTER_KEY")
+	c.MasterKeyOld = masterKey("ARCHIVER_MASTER_KEY_OLD")
+
+	c.SyncInterval = time.Hour
+	if v := get("ARCHIVER_SYNC_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Minute {
+			errs = append(errs, errors.New("ARCHIVER_SYNC_INTERVAL: must be a Go duration >= 1m"))
+		}
+		c.SyncInterval = d
+	}
+	c.FullResyncInterval = 24 * time.Hour
+	if v := get("ARCHIVER_FULL_RESYNC_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < 0 {
+			errs = append(errs, errors.New("ARCHIVER_FULL_RESYNC_INTERVAL: must be a Go duration >= 0 (0 disables)"))
+		}
+		c.FullResyncInterval = d
+	}
+	posInt := func(name string, def, upper int) int {
+		v := get(name)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > upper {
+			errs = append(errs, fmt.Errorf("%s: must be an integer between 1 and %d", name, upper))
+		}
+		return n
+	}
+	c.SyncConcurrency = posInt("ARCHIVER_SYNC_CONCURRENCY", 4, 64)
+	c.DeleteGuardPercent = posInt("ARCHIVER_DELETE_GUARD_PERCENT", 50, 100)
+	c.DeleteGuardMin = posInt("ARCHIVER_DELETE_GUARD_MIN", 10, 1_000_000)
+	c.DAVMaxResponseBytes = int64(posInt("ARCHIVER_DAV_MAX_RESPONSE_MIB", 50, 4096)) << 20
+	c.DAVMaxResourceBytes = int64(posInt("ARCHIVER_DAV_MAX_RESOURCE_MIB", 10, 1024)) << 20
 
 	if ll := get("ARCHIVER_LOG_LEVEL"); ll != "" {
 		if err := c.LogLevel.UnmarshalText([]byte(ll)); err != nil {
