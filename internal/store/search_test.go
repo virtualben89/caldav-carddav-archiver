@@ -58,7 +58,7 @@ func TestBuildSearchParameterized(t *testing.T) {
 	evil := `'); DROP TABLE items; --`
 	for _, mode := range []string{ModeFTS, ModeTrgm} {
 		for _, all := range []bool{false, true} {
-			cte, snippet, args := buildSearch(Viewer{UserID: 7}, SearchQuery{Text: evil + " abc", AllVersions: all, Kind: "event", AccountID: 3}, mode)
+			cte, snippet, _, args := buildSearch(Viewer{UserID: 7}, SearchQuery{Text: evil + " abc", AllVersions: all, Kind: "event", AccountID: 3}, mode)
 			if strings.Contains(cte+snippet, "DROP") {
 				t.Fatalf("%s: user input in SQL text", mode)
 			}

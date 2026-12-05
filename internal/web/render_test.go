@@ -66,7 +66,7 @@ func samplePages(t *testing.T) map[string]any {
 		"search": &searchData{scopeData: scope, Q: "Renée", Kind: "event", From: "2026-12-01", To: "2026-12-31", Deleted: true,
 			AllVersions: true, Searched: true, Page: 2, Pages: 3, PrevURL: "/p1", NextURL: "/p3",
 			Res: store.SearchResult{Total: 1000, Capped: true, Mode: "trgm", Hits: []store.SearchHit{
-				{ItemID: 1, VersionID: 3, VersionNo: 1, Versions: 2, Kind: "event", Title: "Team <b>", Start: &now, DeletedAt: &now,
+				{ItemID: 1, VersionID: 3, VersionNo: 1, Versions: 2, Kind: "event", Title: "Team <b>", TitleHL: store.HLStart + "Team" + store.HLStop + " <b>", Start: &now, DeletedAt: &now,
 					AccountEmail: "a@x", CollectionName: "Work", Snippet: "Meet " + store.HLStart + "Renée" + store.HLStop + " <script>"},
 				{ItemID: 2, VersionID: 4, VersionNo: 1, Versions: 1, Current: true, Kind: "contact", Email: "r@x", Org: "ACME"},
 				{ItemID: 3, VersionID: 5, Current: true, Kind: "todo", Due: &now}}}},

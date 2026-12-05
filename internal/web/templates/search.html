@@ -42,8 +42,8 @@
 {{range $d.Res.Hits}}
   <li class="result{{if .DeletedAt}} deleted{{end}}">
     <div class="result-head">
-      <a href="/archive/items/{{.ItemID}}{{if not .Current}}?v={{.VersionID}}{{end}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a>
-      <span class="badge">{{$.T (printf "kind.%s" .Kind)}}</span>
+      <a href="/archive/items/{{.ItemID}}{{if not .Current}}?v={{.VersionID}}{{end}}">{{if .TitleHL}}{{hl .TitleHL}}{{else}}{{or .Title (printf "(%s)" ($.T "items.untitled"))}}{{end}}</a>
+      <span class="badge kind-{{.Kind}}">{{$.T (printf "kind.%s" .Kind)}}</span>
       {{if .DeletedAt}}<span class="badge st-failed">{{$.T "items.deleted"}}</span>{{end}}
       {{if not .Current}}<span class="badge st-partial">{{$.T "search.matched_version" .VersionNo .Versions}}</span>{{end}}
     </div>

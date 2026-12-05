@@ -166,6 +166,23 @@ func TestSearch(t *testing.T) {
 	if !strings.Contains(res.Hits[0].Snippet, HLStart+"Renée"+HLStop) || res.Mode != ModeFTS {
 		t.Fatalf("snippet %q", res.Hits[0].Snippet)
 	}
+	// Short texts are shown in full (no dropped words, no ellipsis); the title is highlighted too.
+	if got, want := res.Hits[0].Snippet, "Besprechung mit "+HLStart+"Renée"+HLStop+" · Café Müller"; got != want {
+		t.Fatalf("short snippet %q, want %q", got, want)
+	}
+	if got, want := res.Hits[0].TitleHL, "Besprechung mit "+HLStart+"Renée"+HLStop; got != want {
+		t.Fatalf("title highlight %q, want %q", got, want)
+	}
+	// Long texts are cut with an ellipsis at the open ends.
+	long := strings.Repeat("filler ", 60) + "needle " + strings.Repeat("filler ", 60)
+	_, err = f.st.StoreBatch(context.Background(), f.calA, []Fetched{{Href: "/a/cal/long.ics", ETag: "e",
+		Data: vevent("long", "Long one", "20261220T090000Z", "DESCRIPTION:"+long+"\r\n")}})
+	must(t, err)
+	res, err = f.st.Search(context.Background(), f.user, SearchQuery{Text: "needle"})
+	must(t, err)
+	if s := res.Hits[0].Snippet; !strings.HasPrefix(s, "… ") || !strings.HasSuffix(s, " …") || !strings.Contains(s, HLStart+"needle"+HLStop) {
+		t.Fatalf("long snippet %q", s)
+	}
 	// Without the trigram fallback, substrings find nothing.
 	res, err = f.st.Search(context.Background(), f.user, SearchQuery{Text: "sprechun"})
 	must(t, err)

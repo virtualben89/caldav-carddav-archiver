@@ -71,6 +71,7 @@ type SearchHit struct {
 	CollectionID        int64
 	CollectionName      string
 	Snippet             string // plain text with HLStart/HLStop markers
+	TitleHL             string // Title with HLStart/HLStop markers (empty without a text query)
 }
 
 // SearchResult is one result page. Total is capped at SearchMaxTotal; Capped
@@ -121,6 +122,22 @@ func (s *Store) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchResu
 // hlOptions is a constant (no user input), so it is inlined into the SQL.
 const hlOptions = `'StartSel=` + HLStart + `, StopSel=` + HLStop + `, MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=" … "'`
 
+const hlAllOptions = `'StartSel=` + HLStart + `, StopSel=` + HLStop + `, HighlightAll=true'`
+
+// snippetSQL shows texts of up to 30 words in full; longer ones get
+// fragments with an ellipsis at every cut end (a fragment that starts or ends
+// the document gets none). Fragments are joined by " … " (hlOptions).
+func snippetSQL(tsq string) string {
+	return `(SELECT CASE WHEN x.short THEN x.h
+		ELSE CASE WHEN starts_with(s.t, regexp_replace(y.p, ' … .*$', '')) THEN '' ELSE '… ' END || x.h ||
+			CASE WHEN right(s.t, length(regexp_replace(y.p, '^.* … ', ''))) = regexp_replace(y.p, '^.* … ', '') THEN '' ELSE ' …' END END
+		FROM (SELECT btrim(` + snippetDoc + `) AS t) s,
+		LATERAL (SELECT cardinality(regexp_split_to_array(s.t, '\s+')) <= 30 AS short) f,
+		LATERAL (SELECT CASE WHEN f.short THEN ts_headline('archive_hl', s.t, ` + tsq + `, ` + hlAllOptions + `)
+			ELSE ts_headline('archive_hl', s.t, ` + tsq + `, ` + hlOptions + `) END AS h, f.short) x,
+		LATERAL (SELECT replace(replace(x.h, '` + HLStart + `', ''), '` + HLStop + `', '') AS p) y)`
+}
+
 // snippetDoc is the text snippets are taken from (original, unfolded).
 const snippetDoc = `concat_ws(' · ', v.summary, v.location, v.fn, v.org, nullif(archive_join(v.emails), ''), v.description,
 	nullif(archive_join(v.categories), ''))`
@@ -130,11 +147,11 @@ const trgmDoc = `archive_trgm_doc(v.summary, v.location, v.fn, v.org, v.emails)`
 // buildSearch returns the "hits" CTE (item, matched version, rank, fetch
 // time) and the snippet expression for page rows. User input only ever
 // travels as bind parameters; the SQL text is assembled from constants.
-func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet string, args []any) {
+func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title string, args []any) {
 	args = []any{v.Admin, v.UserID}
 	arg := func(x any) string { args = append(args, x); return "$" + strconv.Itoa(len(args)) }
 	where := []string{visible}
-	rank, snippet := "0::real", "NULL::text"
+	rank, snippet, title := "0::real", "NULL::text", "NULL::text"
 	switch text := strings.TrimSpace(q.Text); {
 	case text == "":
 	case mode == ModeTrgm:
@@ -144,7 +161,7 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet string, arg
 			where = append(where, fmt.Sprintf(`(%[1]s LIKE '%%' || lower(archive_fold(%[2]s)) || '%%' OR lower(archive_fold(%[2]s)) <%% %[1]s)`, trgmDoc, p))
 		}
 		rank = fmt.Sprintf(`word_similarity(lower(archive_fold(%s)), %s)`, arg(strings.Join(terms, " ")), trgmDoc)
-		snippet = `left(` + snippetDoc + `, 240)`
+		snippet = `(SELECT CASE WHEN length(t) > 240 THEN left(t, 240) || ' …' ELSE t END FROM (SELECT ` + snippetDoc + ` AS t) d)`
 	default:
 		var tsq string
 		if p := prefixQuery(text); p != "" {
@@ -154,7 +171,8 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet string, arg
 		}
 		where = append(where, `v.search @@ `+tsq)
 		rank = `ts_rank_cd(v.search, ` + tsq + `)`
-		snippet = `ts_headline('archive_hl', ` + snippetDoc + `, ` + tsq + `, ` + hlOptions + `)`
+		snippet = snippetSQL(tsq)
+		title = `ts_headline('archive_hl', coalesce(v.summary, v.fn, ''), ` + tsq + `, ` + hlAllOptions + `)`
 	}
 	if q.AccountID > 0 {
 		where = append(where, `a.id = `+arg(q.AccountID))
@@ -188,11 +206,11 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet string, arg
 		FROM items i JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
 		JOIN item_versions v ON ` + join + `
 		WHERE ` + strings.Join(where, ` AND `) + order + `) `
-	return cte, snippet, args
+	return cte, snippet, title, args
 }
 
 func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode string, res *SearchResult) error {
-	cte, snippet, args := buildSearch(v, q, mode)
+	cte, snippet, title, args := buildSearch(v, q, mode)
 	if err := tx.QueryRow(ctx, cte+`SELECT count(*) FROM (SELECT 1 FROM hits LIMIT `+strconv.Itoa(SearchMaxTotal+1)+`) t`, args...).
 		Scan(&res.Total); err != nil {
 		return err
@@ -209,7 +227,7 @@ func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode str
 	rows, err := tx.Query(ctx, cte+`SELECT i.id, v.id, v.version_no, (SELECT max(x.version_no) FROM item_versions x WHERE x.item_id = i.id),
 		i.current_version_id = v.id, i.kind, coalesce(v.summary, v.fn, ''), v.dtstart, v.due, coalesce(v.org, ''),
 		coalesce(v.emails[1], ''), i.deleted_at, a.id, a.email, c.id, coalesce(nullif(c.display_name, ''), c.href),
-		coalesce(`+snippet+`, '')
+		coalesce(`+snippet+`, ''), coalesce(`+title+`, '')
 		FROM (SELECT * FROM hits ORDER BY r DESC, f DESC, item_id DESC LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2)+`) h
 		JOIN items i ON i.id = h.item_id JOIN item_versions v ON v.id = h.version_id
 		JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
@@ -220,7 +238,7 @@ func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode str
 	res.Hits, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (SearchHit, error) {
 		var h SearchHit
 		err := r.Scan(&h.ItemID, &h.VersionID, &h.VersionNo, &h.Versions, &h.Current, &h.Kind, &h.Title, &h.Start, &h.Due,
-			&h.Org, &h.Email, &h.DeletedAt, &h.AccountID, &h.AccountEmail, &h.CollectionID, &h.CollectionName, &h.Snippet)
+			&h.Org, &h.Email, &h.DeletedAt, &h.AccountID, &h.AccountEmail, &h.CollectionID, &h.CollectionName, &h.Snippet, &h.TitleHL)
 		return h, err
 	})
 	return err

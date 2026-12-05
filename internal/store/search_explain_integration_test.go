@@ -66,7 +66,7 @@ func TestSearchExplain(t *testing.T) {
 		{"trigram substring, common", f.user, SearchQuery{Text: "sprechun"}, ModeTrgm, ""},
 		{"trigram typo", f.admin, SearchQuery{Text: "Zahnartz"}, ModeTrgm, "item_versions_trgm_idx"},
 	} {
-		cte, _, args := buildSearch(c.v, c.q, c.mode)
+		cte, _, _, args := buildSearch(c.v, c.q, c.mode)
 		explain(c.name+" (count)", cte+`SELECT count(*) FROM (SELECT 1 FROM hits LIMIT 1001) t`, args, c.index)
 		c.q.Trgm = true
 		t0 := time.Now()
