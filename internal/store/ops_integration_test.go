@@ -116,13 +116,7 @@ func TestRetention(t *testing.T) {
 		t.Fatalf("preview %+v", prev)
 	}
 	apply := func(days, batch int) (store.RetentionCounts, error) {
-		for { // advisory locks are database-wide (parallel test packages)
-			res, err := st.ApplyRetention(ctx, "scheduler", acc, days, batch)
-			if !errors.Is(err, store.ErrBusy) {
-				return res, err
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		return st.ApplyRetention(ctx, "scheduler", acc, days, batch)
 	}
 	res, err := apply(30, 1) // batch 1: exercises the loops
 	if err != nil {

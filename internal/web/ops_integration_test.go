@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
@@ -247,17 +246,7 @@ func TestRetentionPurgeGuardUI(t *testing.T) {
 	if r := c.post(page, page+"/retention", url.Values{"days": {"5"}}); r.code != 200 || strings.Contains(r.body, "the next retention run deletes") {
 		t.Fatal("longer period needed a preview")
 	}
-	// Advisory locks are database-wide: parallel test packages may hold the key briefly.
-	retry := func(page, path string, form url.Values, ok func(resp) bool) resp {
-		for i := 0; ; i++ {
-			r := c.post(page, path, form)
-			if ok(r) || i == 50 || !strings.Contains(r.body, "already running") {
-				return r
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	if r := retry(page, page+"/retention/run", nil, func(r resp) bool { return strings.Contains(r.body, "Retention applied") }); !strings.Contains(r.body, "Retention applied") {
+	if r := c.post(page, page+"/retention/run", nil); !strings.Contains(r.body, "Retention applied") {
 		t.Fatal("run now")
 	}
 	if e.count(`SELECT count(*) FROM item_versions WHERE item_id=$1`, s.item[0]) != 1 {
@@ -291,7 +280,7 @@ func TestRetentionPurgeGuardUI(t *testing.T) {
 	if r := c.post(page2, page2+"/purge", url.Values{"confirm": {"alice@example.com"}}); r.code != 422 {
 		t.Fatalf("mismatch: %d", r.code)
 	}
-	if r := retry(page2, page2+"/purge", url.Values{"confirm": {"BOB@example.com"}, "delete_account": {"1"}}, func(r resp) bool { return r.path == "/admin/accounts" }); r.path != "/admin/accounts" {
+	if r := c.post(page2, page2+"/purge", url.Values{"confirm": {"BOB@example.com"}, "delete_account": {"1"}}); r.path != "/admin/accounts" {
 		t.Fatalf("purge: %s", r.path)
 	}
 	if e.count(`SELECT count(*) FROM archive_accounts WHERE id=$1`, s.acc[1]) != 0 || e.count(`SELECT count(*) FROM items`) != 1 {
