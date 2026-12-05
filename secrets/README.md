@@ -9,4 +9,6 @@ printf 'postgres://archiver:%s@db:5432/archiver?sslmode=disable' "$(cat secrets/
 openssl rand -base64 32 > secrets/master_key
 ```
 
+Optional, for `ARCHIVER_METRICS=on` on the main port: `openssl rand -hex 24 > secrets/metrics_token` and add it as a secret (`ARCHIVER_METRICS_TOKEN_FILE`).
+
 Back up `master_key`: without it stored credentials cannot be decrypted.
