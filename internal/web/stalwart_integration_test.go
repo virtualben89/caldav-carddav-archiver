@@ -63,7 +63,8 @@ func TestImportWizardStalwart(t *testing.T) {
 	if r.path != wiz+"/auth" || !strings.Contains(r.body, `value="service_account" checked`) {
 		t.Fatalf("step 3: %s", r.path)
 	}
-	r = c.post(wiz+"/auth", wiz+"/auth", url.Values{"auth_mode": {"service_account"}, "disable_failed": {"1"}})
+	// Passwords posted in service-account mode (hidden column) are ignored.
+	r = c.post(wiz+"/auth", wiz+"/auth", url.Values{"auth_mode": {"service_account"}, "disable_failed": {"1"}, "pw:" + alice: {"ignored-bogus"}})
 	if r.path != wiz+"/done" || strings.Count(r.body, `st-success">Created, connection OK`) != 2 {
 		t.Fatalf("step 4: %s\n%s", r.path, r.body)
 	}

@@ -26,19 +26,19 @@
     </div>
     <div><button class="btn" type="submit" name="action" value="filter">{{.T "import.apply_filter"}}</button></div>
   </div>
-  <p class="muted small">{{.T "import.matching" $d.Matching}}</p>
+  <p class="muted small">{{.TN "import.matching" $d.Matching}}</p>
   {{if $d.Rows}}
   <div class="actions">
     <button class="btn small" type="submit" name="action" value="page_all">{{.T "import.select_page"}}</button>
     <button class="btn small" type="submit" name="action" value="page_none">{{.T "import.unselect_page"}}</button>
-    <button class="btn small" type="submit" name="action" value="all_matching">{{.T "import.select_matching" $d.Matching}}</button>
+    <button class="btn small" type="submit" name="action" value="all_matching">{{.TN "import.select_matching" $d.Matching}}</button>
     <button class="btn small" type="submit" name="action" value="none">{{.T "import.select_none"}}</button>
   </div>
   <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.step_accounts"}}"><table>
     <thead><tr>
       <th scope="col"><span class="visually-hidden">{{.T "import.select"}}</span></th>
-      <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th>
-      <th scope="col">{{.T "import.domain"}}</th><th scope="col">{{.T "acc.status"}}</th>
+      <th scope="col">{{.T "acc.email"}}</th><th scope="col" class="narrow-hide">{{.T "acc.display_name"}}</th>
+      <th scope="col" class="narrow-hide">{{.T "import.domain"}}</th><th scope="col">{{.T "acc.status"}}</th>
     </tr></thead>
     <tbody>
     {{range $d.Rows}}
@@ -48,8 +48,8 @@
           <input id="sel-{{.Key}}" name="sel" type="checkbox" value="{{.Key}}"{{if .Selected}} checked{{end}}>
           <label for="sel-{{.Key}}" class="visually-hidden">{{.Email}}</label></div>{{end}}</td>
         <td>{{.Email}}</td>
-        <td>{{or .Name $.Dash}}</td>
-        <td>{{.Domain}}</td>
+        <td class="narrow-hide">{{or .Name $.Dash}}</td>
+        <td class="narrow-hide">{{.Domain}}</td>
         <td>{{if .AccountID}}<a class="badge st-success" href="/admin/accounts/{{.AccountID}}">{{$.T "import.archived"}}</a>{{end}}
           {{if not .Active}}<span class="badge st-failed">{{$.T "import.inactive"}}</span>{{end}}
           {{if ne .Kind "user"}}<span class="badge">{{$.T (printf "import.kind_%s" .Kind)}}</span>{{end}}</td>
@@ -66,8 +66,8 @@
   <p class="empty">{{.T "import.no_match"}}</p>
   {{end}}
   <div class="actions">
-    <button class="btn primary" type="submit" name="action" value="continue">{{.T "import.continue" $d.Selected}}</button>
-    <span class="muted small">{{.T "import.max_hint" $d.Max}}</span>
+    <button class="btn{{if $d.Selected}} primary{{end}}" type="submit" name="action" value="continue">{{if $d.Selected}}{{.T "import.continue_n" $d.Selected}}{{else}}{{.T "import.continue"}}{{end}}</button>
+    <span class="muted small">{{.TN "import.max_hint" $d.Max}}</span>
   </div>
 </form>
 {{end}}

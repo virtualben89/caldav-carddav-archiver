@@ -7,7 +7,7 @@
   <div><dt>{{$.T (printf "import.st_%s" $k)}}</dt><dd>{{index $d.Counts $k}}</dd></div>
   {{end}}
 </dl>
-{{if $d.Counts.skipped}}<p class="notice warn">{{.T "import.skipped_warning" $d.Counts.skipped}}</p>{{end}}
+{{if $d.Counts.skipped}}<p class="notice warn">{{.TN "import.skipped_warning" $d.Counts.skipped}}</p>{{end}}
 <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.step_done"}}"><table>
   <thead><tr>
     <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "import.result"}}</th>

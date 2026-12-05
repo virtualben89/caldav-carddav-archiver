@@ -38,18 +38,18 @@
     <label for="api_key">{{if $s.HasAPIKey}}{{.T "srv.api_key_replace"}}{{else}}{{.T "srv.api_key"}}{{end}}</label>
     <input id="api_key" name="api_key" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="key-hint">
     <p id="key-hint" class="hint">{{.T "srv.write_only"}}</p>
-    <div><button class="btn" type="submit">{{.T "form.save"}}</button>
-      {{if $s.HasAPIKey}}<button class="btn danger" type="submit" name="clear" value="1" formnovalidate>{{.T "srv.api_key_clear"}}</button>{{end}}</div>
+    <div class="btn-group"><button class="btn" type="submit">{{.T "form.save"}}</button>
+      {{if $s.HasAPIKey}}<button class="btn danger" type="submit" name="clear" value="1" formnovalidate>{{.T "srv.api_key_clear"}}</button>{{end}}
+      {{if $s.HasAPIKey}}<button id="api-test-btn" class="btn" type="submit" form="api-test-form">{{.T "srv.api_test"}}</button>{{end}}</div>
   </form>
   {{if $s.HasAPIKey}}
-  <form method="post" action="/admin/servers/{{$s.ID}}/test-api" hx-post="/admin/servers/{{$s.ID}}/test-api" hx-target="#api-result" hx-select="#api-result" hx-swap="outerHTML" hx-disabled-elt="find button" class="inline">
+  <form id="api-test-form" method="post" action="/admin/servers/{{$s.ID}}/test-api" hx-post="/admin/servers/{{$s.ID}}/test-api" hx-target="#api-result" hx-select="#api-result" hx-swap="outerHTML" hx-disabled-elt="#api-test-btn">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button class="btn" type="submit">{{.T "srv.api_test"}}</button>
   </form>
   {{end}}
   <div id="api-result" aria-live="polite">
   {{with $d.APITest}}
-    {{if .OK}}<p class="flash ok" role="status">{{$.T "srv.api_ok" .Count}}</p>
+    {{if .OK}}<p class="flash ok" role="status">{{$.TN "srv.api_ok" .Count}}</p>
     {{else}}<div class="flash err" role="alert"><p>{{$.T (printf "perr.%s" .ErrKind)}}</p>{{with .Msg}}<p class="small"><code class="wrap-any">{{.}}</code></p>{{end}}</div>{{end}}
   {{end}}
   </div>
@@ -67,7 +67,7 @@
     <label for="service_secret">{{.T "srv.service_secret"}}</label>
     <input id="service_secret" name="service_secret" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="svc-hint">
     <p id="svc-hint" class="hint">{{.T "srv.write_only"}}</p>
-    <div><button class="btn" type="submit">{{.T "form.save"}}</button>
+    <div class="btn-group"><button class="btn" type="submit">{{.T "form.save"}}</button>
       {{if $s.HasServiceAccount}}<button class="btn danger" type="submit" name="clear" value="1" formnovalidate>{{.T "srv.service_clear"}}</button>{{end}}</div>
   </form>
   {{else}}
@@ -93,14 +93,14 @@
   {{if $d.RemovedChecked}}
   <div id="removed" aria-live="polite">
   {{if $d.Removed}}
-    <p class="notice warn">{{.T "srv.removed_found" (len $d.Removed)}}</p>
+    <p class="notice warn">{{.TN "srv.removed_found" (len $d.Removed)}}</p>
     <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "srv.removed_check"}}"><table>
-      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "srv.removed_reason"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col"><span class="visually-hidden">{{.T "acc.disable"}}</span></th></tr></thead>
+      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "srv.removed_reason"}}</th><th scope="col">{{.T "srv.col_archive"}}</th><th scope="col">{{.T "srv.col_action"}}</th></tr></thead>
       <tbody>
       {{range $d.Removed}}
         <tr><td><a href="/admin/accounts/{{.ID}}">{{.Email}}</a></td>
           <td>{{$.T (printf "srv.removed_%s" .Reason)}}</td>
-          <td>{{if .Enabled}}{{$.T "srv.sync_on"}}{{else}}<span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+          <td>{{if .Enabled}}{{$.T "srv.sync_on"}}{{else}}<span class="badge muted">{{$.T "srv.sync_off"}}</span>{{end}}</td>
           <td>{{if .Enabled}}<form method="post" action="/admin/accounts/{{.ID}}/disable" class="inline">
             <input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn small" type="submit">{{$.T "srv.disable_sync"}}</button></form>{{end}}</td></tr>
       {{end}}
@@ -126,7 +126,7 @@
     <button class="btn danger" type="submit">{{.T "srv.delete"}}</button>
   </form>
   {{else}}
-  <p class="muted">{{.T "srv.delete_blocked" .Data.Accounts}}</p>
+  <p class="muted">{{.TN "srv.delete_blocked" .Data.Accounts}}</p>
   {{end}}
 </section>
 {{end}}

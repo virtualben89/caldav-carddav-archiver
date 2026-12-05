@@ -27,7 +27,7 @@
 <section class="card" aria-labelledby="tfa-h">
   <h2 id="tfa-h">{{.T "profile.2fa"}}</h2>
   {{if $u.TOTPEnabled}}
-    <p><span class="badge st-success">{{.T "users.2fa_on"}}</span> {{.T "profile.codes_left" .Data.CodesLeft}}</p>
+    <p><span class="badge st-success">{{.T "users.2fa_on"}}</span> {{.TN "profile.codes_left" .Data.CodesLeft}}</p>
     <form method="post" action="/profile/recovery-codes" class="stack">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <label for="pw-codes">{{.T "password.current"}}</label>

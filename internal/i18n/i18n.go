@@ -51,6 +51,15 @@ func (c Catalog) T(lang, key string) string {
 	return key
 }
 
+// Plural returns key+".one" for n == 1 and key+".other" otherwise (the rule of
+// both en and de). Add a language with other rules here.
+func Plural(key string, n int) string {
+	if n == 1 {
+		return key + ".one"
+	}
+	return key + ".other"
+}
+
 // Match picks the best supported language from an Accept-Language header.
 func Match(header string) string {
 	type cand struct {

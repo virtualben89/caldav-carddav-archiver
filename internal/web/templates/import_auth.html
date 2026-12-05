@@ -22,14 +22,14 @@
   </section>
 
   <section class="card" aria-labelledby="acc-h">
-    <h2 id="acc-h">{{.T "import.selected_accounts" (len $d.Accounts)}}</h2>
+    <h2 id="acc-h">{{.TN "import.selected_accounts" (len $d.Accounts)}}</h2>
     <p class="hint">{{.T "import.passwords_hint"}}</p>
-    <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.selected_accounts" (len $d.Accounts)}}"><table>
-      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th><th scope="col">{{.T "import.app_password"}}</th></tr></thead>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="{{.TN "import.selected_accounts" (len $d.Accounts)}}"><table>
+      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th><th scope="col" class="app-pw">{{.T "import.app_password"}}</th></tr></thead>
       <tbody>
       {{range $i, $a := $d.Accounts}}
         <tr><td>{{$a.Email}}</td><td>{{or $a.Name $.Dash}}</td>
-          <td><label for="pw{{$i}}" class="visually-hidden">{{$.T "import.app_password_for" $a.Email}}</label>
+          <td class="app-pw"><label for="pw{{$i}}" class="visually-hidden">{{$.T "import.app_password_for" $a.Email}}</label>
             <input id="pw{{$i}}" class="pw" name="pw:{{$a.Email | lower}}" type="password" autocomplete="new-password" maxlength="4096"></td></tr>
       {{end}}
       </tbody>
@@ -42,11 +42,11 @@
     <input id="interval" name="interval" maxlength="20" value="{{$d.Interval}}" placeholder="1h" aria-describedby="interval-hint">
     <p id="interval-hint" class="hint">{{.T "acc.interval_hint"}}</p>
     <fieldset>
-      <legend>{{.T "import.assign_users"}}</legend>
+      <legend{{if not $d.Users}} class="visually-hidden"{{end}}>{{.T "import.assign_users"}}</legend>
       {{range $d.Users}}
       <div class="check"><input id="u{{.ID}}" name="user_id" type="checkbox" value="{{.ID}}"{{if has $d.UserIDs .ID}} checked{{end}}>
         <label for="u{{.ID}}">{{.Name}} <span class="muted">({{.Username}})</span></label></div>
-      {{else}}<p class="muted">{{.T "acc.no_users"}}</p>{{end}}
+      {{else}}<p>{{$.T "acc.no_users"}}</p>{{end}}
     </fieldset>
     <div class="check">
       <input id="disable_failed" name="disable_failed" type="checkbox" value="1"{{if $d.DisableFailed}} checked{{end}} aria-describedby="df-hint">

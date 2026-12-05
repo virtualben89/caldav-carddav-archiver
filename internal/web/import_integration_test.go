@@ -81,7 +81,7 @@ func TestImportWizardMailcow(t *testing.T) {
 	}
 	// Mailcow cannot get a service account... the store would accept it, the UI never offers it.
 	r = keep(c.post(srvPage, srvPage+"/test-api", nil))
-	if !strings.Contains(r.body, "API works: 2000 accounts listed.") {
+	if !strings.Contains(r.body, "API reachable: 2000 accounts listed.") {
 		t.Fatalf("test API: %s", r.body)
 	}
 	mc.Set(func(s *mailcowtest.Server) { s.DenyIP = true })
@@ -94,7 +94,7 @@ func TestImportWizardMailcow(t *testing.T) {
 	srvID := strings.TrimPrefix(srvPage, "/admin/servers/")
 	r = keep(c.post("/admin/import", "/admin/import", url.Values{"server_id": {srvID}}))
 	m := wizardRE.FindStringSubmatch(r.path + "/")
-	if m == nil || !strings.Contains(r.body, "2000 accounts on the server, 0 already archived, 0 selected.") || !strings.Contains(r.body, "Page 1 of 40") {
+	if m == nil || !strings.Contains(r.body, "Accounts on the server: 2000 · already archived: 0 · selected: 0") || !strings.Contains(r.body, "Page 1 of 40") {
 		t.Fatalf("step 2: %s", r.path)
 	}
 	wiz := "/admin/import/" + m[1]
@@ -104,8 +104,14 @@ func TestImportWizardMailcow(t *testing.T) {
 	step2 := func(form url.Values) resp {
 		return keep(c.post(wiz+"/accounts", wiz+"/accounts", form))
 	}
+	if !strings.Contains(r.body, `<button class="btn" type="submit" name="action" value="continue">Continue</button>`) {
+		t.Fatal("continue button must look inactive without selection")
+	}
+	if r = step2(url.Values{"action": {"continue"}}); r.path != wiz+"/accounts" || !strings.Contains(r.body, "Select at least one account") {
+		t.Fatalf("empty continue: %s", r.path)
+	}
 	r = step2(url.Values{"q": {"user0100"}, "action": {"filter"}})
-	if !strings.Contains(r.body, "1 accounts match") || !strings.Contains(r.body, "user0100@a.example") {
+	if !strings.Contains(r.body, "1 account matches") || !strings.Contains(r.body, "user0100@a.example") {
 		t.Fatal("filter")
 	}
 	r = step2(url.Values{"domain": {"b.example"}, "action": {"next"}})
@@ -119,7 +125,8 @@ func TestImportWizardMailcow(t *testing.T) {
 		t.Fatalf("continue: %s", r.path)
 	}
 	if !strings.Contains(r.body, `name="pw:alice@a.example"`) || !strings.Contains(r.body, "Not available for Mailcow") ||
-		!strings.Contains(r.body, `value="service_account" disabled`) || strings.Contains(r.body, "evil@x") {
+		!strings.Contains(r.body, `value="service_account" disabled`) || strings.Contains(r.body, "evil@x") ||
+		!strings.Contains(r.body, `class="app-pw"`) {
 		t.Fatal("step 3 form")
 	}
 
@@ -134,7 +141,7 @@ func TestImportWizardMailcow(t *testing.T) {
 		t.Fatalf("step 4: %s %d", r.path, r.code)
 	}
 	for _, want := range []string{"Created, connection OK", "Created, test failed", "Login rejected", "Skipped (no password)",
-		"1 accounts were skipped"} {
+		"1 account was skipped"} {
 		if !strings.Contains(r.body, want) {
 			t.Errorf("step 4 lacks %q", want)
 		}
@@ -163,7 +170,7 @@ func TestImportWizardMailcow(t *testing.T) {
 	r = keep(c.post(srvPage, srvPage+"/discover", nil))
 	m = wizardRE.FindStringSubmatch(r.path + "/")
 	wiz2 := "/admin/import/" + m[1]
-	if !strings.Contains(r.body, "2 already archived") || strings.Contains(r.body, `value="alice@a.example"`) {
+	if !strings.Contains(r.body, "already archived: 2") || strings.Contains(r.body, `value="alice@a.example"`) {
 		t.Fatal("discover: archived accounts selectable")
 	}
 	r = keep(c.post(wiz2+"/accounts", wiz2+"/accounts", url.Values{"shown": {davUser}, "sel": {davUser}, "action": {"continue"}}))
