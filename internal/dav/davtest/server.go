@@ -145,7 +145,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(path, "/.well-known/"):
 		http.Redirect(w, r, "/dav/", http.StatusMovedPermanently)
-	case r.Method == "PROPFIND" && (path == "/dav/" || path == "/dav/principal/"):
+	case r.Method == "PROPFIND" && (path == "/dav/" || path == "/dav/principal/" || strings.HasPrefix(path, "/SOGo/dav/")):
+		// /SOGo/dav/<user>/ mimics the Mailcow (SOGo) principal hint.
 		s.multistatus(w, `<D:response><D:href>`+path+`</D:href><D:propstat><D:prop>
 <D:current-user-principal><D:href>/dav/principal/</D:href></D:current-user-principal>
 <C:calendar-home-set><D:href>/dav/cal/</D:href></C:calendar-home-set>

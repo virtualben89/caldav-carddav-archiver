@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
@@ -185,13 +186,28 @@ func (s *Syncer) Running(ctx context.Context, accountID int64) (bool, error) {
 }
 
 // Client builds a DAV client for an account (also used by "account test").
+// Accounts in service_account mode without an own secret log in with the
+// server's service account in the provider's impersonation format.
 func (s *Syncer) Client(acc store.Account, srv store.Server) (*dav.Client, error) {
-	secret, err := acc.Secret(s.box)
+	user := acc.Username
+	var secret string
+	var err error
+	if acc.UsesServerCredential() {
+		if !srv.HasServiceAccount() {
+			return nil, fmt.Errorf("server %d has no service account configured", srv.ID)
+		}
+		if user, err = provider.ServiceLogin(srv.Kind, acc.Username, srv.ServiceUsername); err != nil {
+			return nil, err
+		}
+		secret, err = srv.ServiceSecret(s.box)
+	} else {
+		secret, err = acc.Secret(s.box)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return dav.New(dav.Options{
-		BaseURL: srv.BaseURL, Username: acc.Username, Password: secret,
+		BaseURL: srv.BaseURL, Username: user, Password: secret,
 		TLSSkipVerify: srv.TLSSkipVerify, CAPEM: srv.CAPEM, UserAgent: s.opts.UserAgent,
 		MaxResponseBytes: s.opts.MaxResponseBytes, MaxResourceBytes: s.opts.MaxResourceBytes,
 		Logger: s.opts.Logger.With("server", srv.ID),

@@ -408,14 +408,17 @@ func TestRBACMatrix(t *testing.T) {
 	// Admin pages: 403 for GET and POST.
 	for _, p := range []string{"/admin/users", "/admin/users/new", fmt.Sprintf("/admin/users/%d", uid), "/admin/accounts",
 		fmt.Sprintf("/admin/accounts/%d", s.acc[own]), fmt.Sprintf("/admin/accounts/%d/status", s.acc[own]), "/admin/servers",
-		"/admin/servers/new", "/admin/settings"} {
+		"/admin/servers/new", "/admin/settings", "/admin/servers/1", "/admin/import", "/admin/import?server=1",
+		"/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/done"} {
 		if r := c.get(p); r.code != 403 {
 			t.Errorf("GET %s: %d", p, r.code)
 		}
 	}
 	for _, p := range []string{"/admin/users/new", fmt.Sprintf("/admin/users/%d", uid), fmt.Sprintf("/admin/accounts/%d/sync", s.acc[own]),
 		fmt.Sprintf("/admin/accounts/%d/access", s.acc[foreign]), fmt.Sprintf("/admin/users/%d/access", uid), "/admin/settings",
-		"/admin/servers/new", fmt.Sprintf("/admin/accounts/%d/secret", s.acc[own])} {
+		"/admin/servers/new", fmt.Sprintf("/admin/accounts/%d/secret", s.acc[own]),
+		"/admin/servers/1/api-key", "/admin/servers/1/service-account", "/admin/servers/1/test-api", "/admin/servers/1/discover",
+		"/admin/servers/1/removed", "/admin/import", "/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/sync"} {
 		if r := c.post("/profile", p, url.Values{"role": {"admin"}, "account_id": {fmt.Sprint(s.acc[foreign])}}); r.code != 403 {
 			t.Errorf("POST %s: %d", p, r.code)
 		}
@@ -774,7 +777,7 @@ func TestAdminAccountFlow(t *testing.T) {
 		t.Fatalf("URL with credentials accepted: %d", r.code)
 	}
 	r = c.post("/admin/servers/new", "/admin/servers/new", url.Values{"name": {"mail"}, "kind": {"stalwart"}, "base_url": {"https://mail.example/"}})
-	if r.path != "/admin/servers" {
+	if !strings.HasPrefix(r.path, "/admin/servers/") || !strings.Contains(r.body, "Server created") {
 		t.Fatalf("server create: %s %d", r.path, r.code)
 	}
 	srvs, _ := e.st.ListServers(context.Background())

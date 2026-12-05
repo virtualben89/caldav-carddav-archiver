@@ -1,0 +1,40 @@
+{{define "content"}}{{$d := .Data}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/import">{{.T "import.title"}}</a> › <a href="/admin/servers/{{$d.Server.ID}}">{{$d.Server.Name}}</a></nav>
+<h1>{{.T "import.step_done"}}</h1>
+{{template "import_steps" .}}
+<dl class="facts">
+  {{range $k := (list "ok" "failed" "exists" "skipped" "error")}}
+  <div><dt>{{$.T (printf "import.st_%s" $k)}}</dt><dd>{{index $d.Counts $k}}</dd></div>
+  {{end}}
+</dl>
+{{if $d.Counts.skipped}}<p class="notice warn">{{.T "import.skipped_warning" $d.Counts.skipped}}</p>{{end}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.step_done"}}"><table>
+  <thead><tr>
+    <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "import.result"}}</th>
+    <th scope="col" class="num">{{.T "kind.calendar"}}</th><th scope="col" class="num">{{.T "kind.addressbook"}}</th>
+    <th scope="col">{{.T "runs.error"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $d.Results}}
+    <tr>
+      <td>{{if .AccountID}}<a href="/admin/accounts/{{.AccountID}}">{{.Email}}</a>{{else}}{{.Email}}{{end}}
+        {{if and .AccountID (not .Enabled)}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+      <td><span class="badge {{if eq .Status "ok"}}st-success{{else if or (eq .Status "failed") (eq .Status "error")}}st-failed{{else}}st-partial{{end}}">{{$.T (printf "import.st_%s" .Status)}}</span></td>
+      <td class="num">{{if eq .Status "ok"}}{{.Calendars}}{{else}}{{$.Dash}}{{end}}</td>
+      <td class="num">{{if eq .Status "ok"}}{{.AddressBooks}}{{else}}{{$.Dash}}{{end}}</td>
+      <td class="small">{{if .ErrKind}}<strong>{{$.T (printf "ierr.%s" .ErrKind)}}</strong>{{with .Error}}<br><code class="wrap-any">{{short . 300}}</code>{{end}}{{else}}{{$.Dash}}{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+<div class="actions">
+  {{if and $d.CanSync (or $d.Counts.ok $d.Counts.failed)}}
+  <form method="post" action="/admin/import/{{$d.WizardID}}/sync" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn primary" type="submit">{{.T "import.sync_now"}}</button>
+  </form>
+  {{end}}
+  <a href="/admin/import/{{$d.WizardID}}/accounts?show=new">{{.T "import.import_more"}}</a>
+  <a href="/admin/accounts">{{.T "nav.accounts"}}</a>
+</div>
+{{end}}

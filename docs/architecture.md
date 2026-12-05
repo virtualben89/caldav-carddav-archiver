@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"). Providers, retention, notifications and restore are still target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"). Retention, notifications and restore are still target design.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 | Database | PostgreSQL (full-text search via tsvector, pg_trgm for substring search) |
 | Archive semantics | Full versioning; deletions are only marked; raw .ics/.vcf stored unchanged; new version only if SHA-256 changes |
 | Scope v1 | VEVENT, VTODO, vCard. Sources: Mailcow and Stalwart (no generic servers in v1) |
-| Source auth | Default: app password per account. Optional service account (Stalwart `user%svc` + impersonate, Mailcow SOGo superuser) |
+| Source auth | Default: app password per account. Optional service account on the server (Stalwart `user%svc` + impersonate). Mailcow: app passwords only (no supported DAV superuser, see docs/providers.md) |
 | Web roles | Admin (everything) and User (only assigned archive accounts) |
 | Web login | Local accounts, Argon2id, TOTP + recovery codes. OIDC in v1.x |
 | Export | Single .ics/.vcf, ZIP per collection/account, state at a point in time |
@@ -36,7 +36,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3).
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3); `server set-api-key|set-service-account`, `provider list-accounts|import`, `account add --use-service-account` (M4).
 
 ## Data model (core)
 
@@ -62,9 +62,9 @@ Migrations are embedded and run at startup.
 
 ## Providers
 
-- **Mailcow:** `GET /api/v1/get/mailbox/all` (read-only key) lists mailboxes. DAV at `/SOGo/dav/<mailbox>/`. Modes: app password (DAV only) or SOGo superuser.
-- **Stalwart:** management API (API key) lists accounts. DAV via well-known/principal discovery. Modes: app password or master login `user%svc` (account with `impersonate`).
-- Import wizard: add server -> list accounts -> select -> auth mode -> test connection -> done.
+- **Mailcow:** `GET /api/v1/get/mailbox/all` (read-only key) lists mailboxes. DAV at `/SOGo/dav/<mailbox>/`. Mode: app password (DAV only); no service account.
+- **Stalwart:** JMAP management API (`x:Account/query|get`, API key) lists accounts. DAV via well-known/principal discovery. Modes: app password or master login `user%svc` (account with `impersonate`).
+- Import wizard: server -> list + select accounts -> auth mode -> create + test connection -> sync. Details and setup: [providers.md](providers.md).
 
 ## Web UI
 
@@ -226,15 +226,46 @@ For a point in time `T` (default: the snapshot's transaction start):
 
 Known limits: deletions from before migration 0003 are known only as their latest (open) interval, because M1/M2 did not record earlier delete/re-create cycles. Collections keep only their latest deletion mark (`collections.deleted_at`), so a collection that was deleted and reappeared is treated as never deleted. Times are archive times (when a sync saw the change), not server modification times.
 
+## Implemented in M4
+
+Packages: `internal/provider` (Mailcow + Stalwart clients, `mailcowtest` mock and the standalone `mailcowtest/mailcowmock` used for screenshots, never part of the image), `internal/importer` (create + test accounts, shared by web and CLI), `internal/stalwarttest` (test helper: throwaway Stalwart domains/accounts/API keys), `internal/store/providers.go`, `internal/web/h_import.go`, `cmd/archiver/provider.go`. Setup, research and threat notes: [providers.md](providers.md).
+
+### Schema (migration `0004_providers.sql`)
+
+| Object | Purpose |
+|---|---|
+| `source_servers` | + `api_url` (NULL = origin of `base_url`), `api_key_enc`/`_key_id` (AAD `source_servers:<id>:api_key`), `service_username`, `service_secret_enc`/`_key_id` (AAD `…:service_secret`), `last_api_check_at`, `last_api_error`; CHECKs keep ciphertext/key id and username/secret pairs together |
+| `archive_accounts` | `secret_enc` nullable: `service_account` without own secret = use the server's service account (CHECK: `app_password` always has a secret); + `remote_id`, `import_source` (`manual`/`provider`); unique index on `(server_id, lower(email))` (skipped with a NOTICE if existing data has case-only duplicates; the store checks case-insensitively anyway) |
+| `import_wizards` | wizard state: session (FK, `ON DELETE CASCADE`, so logout ends it), server, remote account list (jsonb), selection, results (non-secret), `expires_at` (1 h sliding; expired rows are deleted by the session cleanup loop) |
+
+Existing M1 service-account accounts (own `user%svc` login + secret) keep working unchanged. `rotate-key` re-encrypts server API keys and service secrets in the same transaction as account and TOTP secrets.
+
+### Providers
+
+`provider.New(Config)` returns a client per kind; capabilities, principal hints (`/SOGo/dav/<mailbox>/` for Mailcow) and the service login format (`email%service` for Stalwart) are pure functions of the kind, so the syncer needs no API key. The HTTP client follows the DAV client's rules (TLS options from the server record, 30 s per request, 32 MiB cap, redirects only within the API origin, no https → http). Stalwart: `GET /jmap/session` (management account id, `maxObjectsInGet`), then `x:Account/query` + `x:Account/get` with a result reference in one request per page; the session's `apiUrl` is ignored. Mailcow: one `GET /api/v1/get/mailbox/all`; error objects with HTTP 200, `{}` for empty lists, flags as numbers or strings are handled. Errors are categorized (`unauthorized`, `forbidden`, `not_found`, `tls`, `network`, `unexpected`, `not_supported`, `no_api_key`) and localized in the UI; messages carry method, path, status and short server texts only.
+
+### Import wizard
+
+Admin only, every step a plain form (POST + CSRF, PRG), htmx only for "Test API" on the server page:
+
+1. **Server**: pick a server with an API key (server page: API URL, write-only API key, optional service account, "Test API"). Loading lists the accounts once and stores them in `import_wizards`.
+2. **Accounts**: server-side filter (text, domain, all/new/active/inactive), 50 per page, archived accounts marked and not selectable. Each submit saves the checkboxes of the shown page (`shown` + `sel`) and applies a button: page, select/unselect page, select all matching, clear, continue (1–500 accounts).
+3. **Auth**: service account (only Stalwart with a stored service account; Mailcow explains why not) or app passwords (one field per account, named by address; empty = skipped). Interval override, users to assign, "create failed accounts disabled" (default on). Passwords are encrypted into `archive_accounts` within this request; on validation errors they are not echoed back.
+4. **Verify + create**: `importer.Run` creates the accounts (`ErrConflict` for already archived addresses → "already archived", so a repeated import is idempotent), runs discovery per account (8 parallel, 30 s each; the response write deadline is lifted to 15 min), disables failures if requested, assigns users and audits `provider.import` with counts. Results (no secrets) are stored in the wizard and shown with "Sync created accounts now".
+
+The server page also offers "Discover new accounts" (wizard from step 2 with the "not yet archived" filter) and "Check for removed accounts" (archived accounts missing or inactive remotely, with a per-account "Disable sync"; nothing is deleted).
+
 ## Testing
 
-Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer; Mailcow API mocked.
+Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer and management API; Mailcow API mocked.
 
 M1: unit tests cover crypto incl. tamper detection, multistatus parsing (real Stalwart captures and SOGo-style fixtures in `internal/dav/testdata`), field extraction, versioning/plan/guard decisions and the DAV client against an in-memory fake server (`internal/dav/davtest`). Integration tests (`-tags integration`) run the syncer against Postgres with the fake server (lifecycle, token fallback, guard, locking, rotation) and against a real Stalwart (incl. `user%master` login).
 
 M2: unit tests for Argon2id (incl. rehash), TOTP (RFC 6238 vectors, skew, replay), recovery codes, throttle backoff, CSRF/origin checks, session expiry, client IP parsing, diff, static caching, and a render test of every page in en + de that fails on any missing key. Integration tests drive the real handler chain over HTTP against Postgres: forced admin enrollment, TOTP and recovery-code login, replay rejection, RBAC/IDOR matrix, last-admin protection, CSRF rejection, throttle + lockout, session revocation and expiry, admin account flow.
 
 M3: unit tests for prefix-query building (operator injection), parameterized SQL assembly, snippet escaping and `<mark>` balancing, `Content-Disposition`, file name sanitizing (traversal, Unicode, RTL override, device names, length, collisions) and combined iCalendar merging (one `VCALENDAR`, `VTIMEZONE` dedup, LF input). Integration tests: search semantics (accent folding, prefix, phrase, OR, exclusion, all versions, deleted, kind, date range, trigram substring/typo), RBAC including manipulated account/collection filters and the all-versions scope, count cap and paging, statement timeout; point-in-time export across modification, deletion and re-creation with manifest hash verification; streaming memory bound; deletion history over real syncs; HTTP RBAC/IDOR, CSRF rejection, 429 concurrency limit and audit entries for exports.
+
+M4: unit tests for Mailcow parsing (2000 mailboxes, error-as-200, `{}`, tolerant flags, HTML responses), error mapping (wrong key, read-only key, IP allow list, 404, network), size limit, redirect rules (other origin, https → http downgrade, key not leaked), TLS (unknown CA, custom CA PEM, skip-verify) and Stalwart paging/errors against a fake JMAP server. Integration tests: migration upgrade from the v0.4.0 schema with existing data, server credentials incl. AAD binding and rotation, wizard state (session binding, expiry, logout); importer (ok/failed/skipped/exists, disable failed, service-account login + sync) against `davtest`; the web wizard with the Mailcow mock (paging, filters, idempotent re-import, removed-accounts check, expiry, foreign session, CSRF, no secrets in any response, log or audit detail) and against the real Stalwart (least-privilege API key, 60 accounts in pages of 25, service account with only `authenticate` + `impersonate`, wizard → sync of each user's calendar); the RBAC matrix covers every new admin route.
 
 ## Milestones
 

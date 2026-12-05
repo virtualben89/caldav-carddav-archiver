@@ -124,12 +124,13 @@ func (p *Page) St(status string) string {
 }
 
 var funcs = template.FuncMap{
-	"hex":  func(b []byte) string { return hex.EncodeToString(b) },
-	"join": strings.Join,
-	"list": func(v ...string) []string { return v },
-	"add":  func(a, b int) int { return a + b },
-	"dur":  fmtDur,
-	"hl":   highlight,
+	"hex":   func(b []byte) string { return hex.EncodeToString(b) },
+	"join":  strings.Join,
+	"lower": strings.ToLower,
+	"list":  func(v ...string) []string { return v },
+	"add":   func(a, b int) int { return a + b },
+	"dur":   fmtDur,
+	"hl":    highlight,
 	"has": func(list []int64, id int64) bool {
 		for _, x := range list {
 			if x == id {

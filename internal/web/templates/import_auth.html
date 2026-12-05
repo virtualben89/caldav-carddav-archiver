@@ -1,0 +1,60 @@
+{{define "content"}}{{$d := .Data}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/import">{{.T "import.title"}}</a> › <a href="/admin/import/{{$d.WizardID}}/accounts">{{.T "import.step_accounts"}}</a></nav>
+<h1>{{.T "import.step_auth"}}</h1>
+{{template "import_steps" .}}
+<form method="post" action="/admin/import/{{$d.WizardID}}/auth" class="stack" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <section class="card" aria-labelledby="mode-h">
+    <h2 id="mode-h">{{.T "acc.auth_mode"}}</h2>
+    <fieldset class="choices">
+      <legend class="visually-hidden">{{.T "acc.auth_mode"}}</legend>
+      <div class="check">
+        <input id="mode-svc" name="auth_mode" type="radio" value="service_account"{{if eq $d.Mode "service_account"}} checked{{end}}{{if not $d.CanService}} disabled{{end}} aria-describedby="mode-svc-hint">
+        <label for="mode-svc"><strong>{{.T "mode.service_account"}}</strong>
+          <span id="mode-svc-hint" class="muted small">{{if $d.CanService}}{{.T "import.mode_service_hint" $d.Server.ServiceUsername}}{{else if eq $d.Server.Kind "mailcow"}}{{.T "import.mode_service_mailcow"}}{{else}}{{.T "import.mode_service_none"}}{{end}}</span></label>
+      </div>
+      <div class="check">
+        <input id="mode-app" name="auth_mode" type="radio" value="app_password"{{if eq $d.Mode "app_password"}} checked{{end}} aria-describedby="mode-app-hint">
+        <label for="mode-app"><strong>{{.T "mode.app_password"}}</strong>
+          <span id="mode-app-hint" class="muted small">{{.T "import.mode_app_hint"}}{{if eq $d.Server.Kind "mailcow"}} {{.T "import.mailcow_app_hint"}}{{end}}</span></label>
+      </div>
+    </fieldset>
+  </section>
+
+  <section class="card" aria-labelledby="acc-h">
+    <h2 id="acc-h">{{.T "import.selected_accounts" (len $d.Accounts)}}</h2>
+    <p class="hint">{{.T "import.passwords_hint"}}</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.selected_accounts" (len $d.Accounts)}}"><table>
+      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th><th scope="col">{{.T "import.app_password"}}</th></tr></thead>
+      <tbody>
+      {{range $i, $a := $d.Accounts}}
+        <tr><td>{{$a.Email}}</td><td>{{or $a.Name $.Dash}}</td>
+          <td><label for="pw{{$i}}" class="visually-hidden">{{$.T "import.app_password_for" $a.Email}}</label>
+            <input id="pw{{$i}}" class="pw" name="pw:{{$a.Email | lower}}" type="password" autocomplete="new-password" maxlength="4096"></td></tr>
+      {{end}}
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="card stack" aria-labelledby="opt-h">
+    <h2 id="opt-h">{{.T "import.options"}}</h2>
+    <label for="interval">{{.T "acc.interval"}}</label>
+    <input id="interval" name="interval" maxlength="20" value="{{$d.Interval}}" placeholder="1h" aria-describedby="interval-hint">
+    <p id="interval-hint" class="hint">{{.T "acc.interval_hint"}}</p>
+    <fieldset>
+      <legend>{{.T "import.assign_users"}}</legend>
+      {{range $d.Users}}
+      <div class="check"><input id="u{{.ID}}" name="user_id" type="checkbox" value="{{.ID}}"{{if has $d.UserIDs .ID}} checked{{end}}>
+        <label for="u{{.ID}}">{{.Name}} <span class="muted">({{.Username}})</span></label></div>
+      {{else}}<p class="muted">{{.T "acc.no_users"}}</p>{{end}}
+    </fieldset>
+    <div class="check">
+      <input id="disable_failed" name="disable_failed" type="checkbox" value="1"{{if $d.DisableFailed}} checked{{end}} aria-describedby="df-hint">
+      <label for="disable_failed">{{.T "import.disable_failed"}}</label>
+    </div>
+    <p id="df-hint" class="hint">{{.T "import.disable_failed_hint"}}</p>
+  </section>
+  <div class="actions"><button class="btn primary" type="submit">{{.T "import.create_test"}}</button>
+    <span class="muted small">{{.T "import.create_hint"}}</span></div>
+</form>
+{{end}}

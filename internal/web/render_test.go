@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/importer"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
@@ -46,6 +48,7 @@ func samplePages(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mcSrv := store.Server{ID: 2, Kind: "mailcow", Name: "mc", BaseURL: "https://mc.example", LastAPIError: "x"}
 	scope := scopeData{Accounts: []store.AccountView{acc, acc2}, Groups: groupCollections(cols), Account: 1, Collection: 2, ForExport: true}
 	return map[string]any{
 		"login":            loginData{Next: "/x", Username: "admin"},
@@ -76,7 +79,34 @@ func samplePages(t *testing.T) map[string]any {
 		"export#none":  exportData{scopeData: scopeData{ForExport: true}},
 		"admin_servers": serversData{Servers: []store.Server{{ID: 1, Kind: "stalwart", Name: "mail", BaseURL: "https://m"},
 			{ID: 2, Kind: "generic", Name: "x", TLSSkipVerify: true}, {ID: 3, Kind: "mailcow", Name: "y", CAPEM: "pem"}}, Counts: map[int64]int{1: 2}},
-		"admin_server":      serverFormData{Server: store.Server{ID: 1, Kind: "stalwart", Name: "mail"}, Accounts: 1},
+		"admin_server": serverFormData{Server: store.Server{ID: 1, Kind: "stalwart", Name: "mail", LastAPICheckAt: &now}, Accounts: 1,
+			Caps: provider.Caps("stalwart"), APITest: &apiResult{OK: true, Count: 3}},
+		"admin_server#mailcow": serverFormData{Server: mcSrv, Caps: provider.Caps("mailcow"),
+			APITest: &apiResult{ErrKind: "forbidden", Msg: "Mailcow API: api access denied for ip 10.0.0.1"}, RemovedChecked: true,
+			Removed: []removedRow{{store.ServerAccount{ID: 1, Email: "gone@x", Enabled: true}, "missing"}, {store.ServerAccount{ID: 2, Email: "off@x"}, "inactive"}}},
+		"admin_server#generic":      serverFormData{Server: store.Server{ID: 3, Kind: "generic", Name: "g"}, Caps: provider.Caps("generic")},
+		"admin_server#removed_none": serverFormData{Server: mcSrv, Caps: provider.Caps("mailcow"), APITest: &apiResult{OK: true}, RemovedChecked: true},
+		"import_start": importStartData{ServerID: 1, Result: &apiResult{ErrKind: "unauthorized", Msg: "Mailcow API: authentication failed"},
+			Servers: []importServer{{store.Server{ID: 1, Kind: "stalwart", Name: "st", LastAPICheckAt: &now}, provider.Caps("stalwart")},
+				{mcSrv, provider.Caps("mailcow")}, {store.Server{ID: 3, Kind: "generic", Name: "g"}, provider.Caps("generic")}}},
+		"import_start#none": importStartData{},
+		"import_accounts": importAccountsData{WizardID: 1, Server: mcSrv, Domains: []string{"a.example"}, Q: "x", Domain: "a.example",
+			Show: "new", Page: 2, Pages: 3, Matching: 120, Selected: 2, Remote: 2000, Archived: 1, Max: 500,
+			Rows: []wizardRow{{RemoteAccount: provider.RemoteAccount{Email: "a@a.example", Name: "A <b>", Domain: "a.example", Active: true, Kind: "user"}, Key: "a@a.example", Selected: true},
+				{RemoteAccount: provider.RemoteAccount{Email: "b@a.example", Domain: "a.example", Kind: "shared"}, Key: "b@a.example", AccountID: 4},
+				{RemoteAccount: provider.RemoteAccount{Email: "g@a.example", Domain: "a.example", Active: true, Kind: "group"}, Key: "g@a.example"}}},
+		"import_accounts#empty": importAccountsData{WizardID: 1, Server: mcSrv, Page: 1, Pages: 1},
+		"import_auth": importAuthData{WizardID: 1, Server: mcSrv, Mode: "app_password", Users: users, UserIDs: []int64{2}, DisableFailed: true,
+			Accounts: []provider.RemoteAccount{{Email: "A@x.example", Name: "A"}, {Email: "b@x.example"}}},
+		"import_auth#service": importAuthData{WizardID: 1, Server: store.Server{ID: 1, Kind: "stalwart", ServiceUsername: "svc@x"}, CanService: true,
+			Mode: "service_account", Accounts: []provider.RemoteAccount{{Email: "a@x"}}},
+		"import_auth#stalwart_nosvc": importAuthData{WizardID: 1, Server: store.Server{ID: 1, Kind: "stalwart"}, Mode: "app_password",
+			Accounts: []provider.RemoteAccount{{Email: "a@x"}}},
+		"import_done": importDoneData{WizardID: 1, Server: mcSrv, CanSync: true,
+			Counts: map[string]int{"ok": 1, "failed": 1, "exists": 1, "skipped": 1, "error": 1},
+			Results: []importer.Result{{Email: "a@x", AccountID: 1, Status: "ok", Enabled: true, Calendars: 2, AddressBooks: 1},
+				{Email: "b@x", AccountID: 2, Status: "failed", ErrKind: "auth", Error: "PROPFIND /: unexpected status 401"},
+				{Email: "c@x", Status: "exists"}, {Email: "d@x", Status: "skipped"}, {Email: "e@x", Status: "error", ErrKind: "other"}}},
 		"admin_accounts":    []store.AccountView{acc, acc2},
 		"admin_account_new": accountNewData{Form: accountForm{AuthMode: "service_account"}, Servers: []store.Server{{ID: 1, Name: "mail"}}},
 		"admin_account": accountPageData{Account: acc, Form: accountForm{Email: acc.Email, AuthMode: "app_password"}, Status: st,

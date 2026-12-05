@@ -172,6 +172,17 @@ pre.diff .del { background: var(--del-bg); color: var(--err); }
 /* 2FA */
 .steps { padding-left: 1.25rem; }
 .steps > li { margin-bottom: 1rem; }
+
+/* import wizard */
+ol.wizard { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; list-style: none; padding: 0; margin: 0 0 1rem; counter-reset: step; color: var(--muted); font-size: .9rem; }
+ol.wizard li { counter-increment: step; }
+ol.wizard li::before { content: counter(step) ". "; }
+ol.wizard li[aria-current] { color: var(--text); font-weight: 650; border-bottom: 2px solid var(--accent); }
+.choices .check { align-items: flex-start; }
+.choices .check input { margin-top: .2rem; }
+td.pick { width: 2rem; }
+td.pick .check { margin: 0; }
+input.pw { width: 100%; min-width: 10rem; }
 .qrwrap { margin: .75rem 0; }
 svg.qr { width: 13rem; height: 13rem; display: block; border-radius: 6px; }
 svg.qr .qr-bg { fill: #fff; }

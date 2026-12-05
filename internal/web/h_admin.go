@@ -12,6 +12,7 @@ import (
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/auth"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
@@ -24,6 +25,8 @@ func errKey(err error) string {
 		return "users.last_admin"
 	case errors.Is(err, store.ErrInUse):
 		return "servers.in_use"
+	case errors.Is(err, store.ErrInvalid):
+		return "accounts.needs_secret"
 	}
 	return ""
 }
@@ -56,31 +59,20 @@ func (s *Server) adminServers(w http.ResponseWriter, r *http.Request, _ *Auth) {
 }
 
 type serverFormData struct {
-	Server   store.Server
-	Accounts int
+	Server         store.Server
+	Accounts       int
+	Caps           provider.Capabilities
+	APITest        *apiResult   // result of "Test API" / listing
+	RemovedChecked bool         // "check for removed accounts" ran
+	Removed        []removedRow // archived accounts missing or inactive remotely
 }
 
 func (s *Server) adminServerForm(w http.ResponseWriter, r *http.Request, _ *Auth) {
-	d := serverFormData{Server: store.Server{Kind: "generic"}}
-	if id := pathID(r); r.PathValue("id") != "" {
-		sv, err := s.st.GetServer(r.Context(), id)
-		if err != nil {
-			s.notFoundOr(w, r, err)
-			return
-		}
-		d.Server = sv
-		accs, err := s.st.ListAccounts(r.Context())
-		if err != nil {
-			s.serverError(w, r, err)
-			return
-		}
-		for _, a := range accs {
-			if a.ServerID == id {
-				d.Accounts++
-			}
-		}
+	if r.PathValue("id") != "" {
+		s.serverPage(w, r, http.StatusOK, pathID(r), nil)
+		return
 	}
-	s.render(w, r, http.StatusOK, "admin_server", s.page(r, "nav.servers", d))
+	s.render(w, r, http.StatusOK, "admin_server", s.page(r, "nav.servers", serverFormData{Server: store.Server{Kind: "generic"}}))
 }
 
 func (s *Server) adminServerSave(w http.ResponseWriter, r *http.Request, a *Auth) {
@@ -91,7 +83,9 @@ func (s *Server) adminServerSave(w http.ResponseWriter, r *http.Request, a *Auth
 		BaseURL:       strings.TrimRight(strings.TrimSpace(r.PostFormValue("base_url")), "/"),
 		TLSSkipVerify: r.PostFormValue("tls_skip_verify") == "1",
 		CAPEM:         strings.TrimSpace(r.PostFormValue("ca_pem")),
+		APIURL:        strings.TrimRight(strings.TrimSpace(r.PostFormValue("api_url")), "/"),
 	}
+	isNew := sv.ID == 0
 	if r.PathValue("id") != "" && sv.ID == 0 {
 		s.notFound(w, r)
 		return
@@ -106,6 +100,8 @@ func (s *Server) adminServerSave(w http.ResponseWriter, r *http.Request, a *Auth
 		key = "servers.bad_url"
 	case sv.CAPEM != "" && dav.CheckCAPEM([]byte(sv.CAPEM)) != nil:
 		key = "servers.bad_ca"
+	case sv.APIURL != "" && (dav.CheckBaseURL(sv.APIURL) != nil || len(sv.APIURL) > 2000):
+		key = "srv.bad_api_url"
 	}
 	var err error
 	if key == "" {
@@ -120,9 +116,13 @@ func (s *Server) adminServerSave(w http.ResponseWriter, r *http.Request, a *Auth
 		}
 	}
 	if key != "" {
-		p := s.page(r, "nav.servers", serverFormData{Server: sv})
+		p := s.page(r, "nav.servers", serverFormData{Server: sv, Caps: provider.Caps(sv.Kind)})
 		p.Error = key
 		s.render(w, r, http.StatusUnprocessableEntity, "admin_server", p)
+		return
+	}
+	if isNew { // next: API key / service account on the server page
+		redirect(w, r, "/admin/servers/"+itoa(sv.ID)+"?ok=flash.server_created")
 		return
 	}
 	redirect(w, r, "/admin/servers?ok=flash.saved")
@@ -226,8 +226,8 @@ func (s *Server) adminAccountCreate(w http.ResponseWriter, r *http.Request, a *A
 		switch {
 		case acc.ServerID == 0:
 			key = "accounts.bad_server"
-		case secret == "" || len(secret) > 4096:
-			key = "accounts.bad_secret"
+		case (secret == "" && acc.AuthMode != "service_account") || len(secret) > 4096:
+			key = "accounts.bad_secret" // empty in service mode = the server's service account
 		}
 	}
 	if key == "" {

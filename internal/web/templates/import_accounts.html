@@ -1,0 +1,73 @@
+{{define "content"}}{{$d := .Data}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/import">{{.T "import.title"}}</a> › <a href="/admin/servers/{{$d.Server.ID}}">{{$d.Server.Name}}</a></nav>
+<h1>{{.T "import.step_accounts"}}</h1>
+{{template "import_steps" .}}
+<p class="muted" role="status">{{.T "import.summary" $d.Remote $d.Archived $d.Selected}}</p>
+<form method="post" action="/admin/import/{{$d.WizardID}}/accounts">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <input type="hidden" name="page" value="{{$d.Page}}">
+  <div class="filters" role="search">
+    <div class="grow">
+      <label for="q">{{.T "import.filter"}}</label>
+      <input id="q" name="q" type="search" value="{{$d.Q}}" maxlength="200" spellcheck="false">
+    </div>
+    <div>
+      <label for="domain">{{.T "import.domain"}}</label>
+      <select id="domain" name="domain">
+        <option value="">{{.T "import.all_domains"}}</option>
+        {{range $d.Domains}}<option value="{{.}}"{{if eq . $d.Domain}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </div>
+    <div>
+      <label for="show">{{.T "import.show"}}</label>
+      <select id="show" name="show">
+        {{range $k := (list "all" "new" "active" "inactive")}}<option value="{{$k}}"{{if eq $k $d.Show}} selected{{end}}>{{$.T (printf "import.show_%s" $k)}}</option>{{end}}
+      </select>
+    </div>
+    <div><button class="btn" type="submit" name="action" value="filter">{{.T "import.apply_filter"}}</button></div>
+  </div>
+  <p class="muted small">{{.T "import.matching" $d.Matching}}</p>
+  {{if $d.Rows}}
+  <div class="actions">
+    <button class="btn small" type="submit" name="action" value="page_all">{{.T "import.select_page"}}</button>
+    <button class="btn small" type="submit" name="action" value="page_none">{{.T "import.unselect_page"}}</button>
+    <button class="btn small" type="submit" name="action" value="all_matching">{{.T "import.select_matching" $d.Matching}}</button>
+    <button class="btn small" type="submit" name="action" value="none">{{.T "import.select_none"}}</button>
+  </div>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "import.step_accounts"}}"><table>
+    <thead><tr>
+      <th scope="col"><span class="visually-hidden">{{.T "import.select"}}</span></th>
+      <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.display_name"}}</th>
+      <th scope="col">{{.T "import.domain"}}</th><th scope="col">{{.T "acc.status"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range $d.Rows}}
+      <tr>
+        <td class="pick">{{if .AccountID}}<span class="visually-hidden">{{$.T "import.archived"}}</span>{{else}}<div class="check">
+          <input type="hidden" name="shown" value="{{.Key}}">
+          <input id="sel-{{.Key}}" name="sel" type="checkbox" value="{{.Key}}"{{if .Selected}} checked{{end}}>
+          <label for="sel-{{.Key}}" class="visually-hidden">{{.Email}}</label></div>{{end}}</td>
+        <td>{{.Email}}</td>
+        <td>{{or .Name $.Dash}}</td>
+        <td>{{.Domain}}</td>
+        <td>{{if .AccountID}}<a class="badge st-success" href="/admin/accounts/{{.AccountID}}">{{$.T "import.archived"}}</a>{{end}}
+          {{if not .Active}}<span class="badge st-failed">{{$.T "import.inactive"}}</span>{{end}}
+          {{if ne .Kind "user"}}<span class="badge">{{$.T (printf "import.kind_%s" .Kind)}}</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  <nav class="pager" aria-label="{{.T "items.pages"}}">
+    {{if gt $d.Page 1}}<button class="btn small" type="submit" name="action" value="prev">‹ {{.T "items.prev"}}</button>{{end}}
+    <span>{{.T "items.page" $d.Page $d.Pages}}</span>
+    {{if lt $d.Page $d.Pages}}<button class="btn small" type="submit" name="action" value="next">{{.T "items.next"}} ›</button>{{end}}
+  </nav>
+  {{else}}
+  <p class="empty">{{.T "import.no_match"}}</p>
+  {{end}}
+  <div class="actions">
+    <button class="btn primary" type="submit" name="action" value="continue">{{.T "import.continue" $d.Selected}}</button>
+    <span class="muted small">{{.T "import.max_hint" $d.Max}}</span>
+  </div>
+</form>
+{{end}}

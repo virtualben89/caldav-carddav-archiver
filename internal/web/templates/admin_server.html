@@ -1,4 +1,4 @@
-{{define "content"}}{{$s := .Data.Server}}
+{{define "content"}}{{$s := .Data.Server}}{{$d := .Data}}
 <nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/servers">{{.T "nav.servers"}}</a> › <span aria-current="page">{{if $s.ID}}{{$s.Name}}{{else}}{{.T "srv.add"}}{{end}}</span></nav>
 <h1>{{if $s.ID}}{{$s.Name}}{{else}}{{.T "srv.add"}}{{end}}</h1>
 <form method="post" action="{{if $s.ID}}/admin/servers/{{$s.ID}}{{else}}/admin/servers/new{{end}}" class="card stack">
@@ -6,12 +6,16 @@
   <label for="name">{{.T "srv.name"}}</label>
   <input id="name" name="name" required maxlength="100" value="{{$s.Name}}">
   <label for="kind">{{.T "srv.kind"}}</label>
-  <select id="kind" name="kind">
+  <select id="kind" name="kind" aria-describedby="kind-hint">
     {{range $k := (list "generic" "stalwart" "mailcow")}}<option value="{{$k}}"{{if eq $k $s.Kind}} selected{{end}}>{{$.T (printf "srv.kind_%s" $k)}}</option>{{end}}
   </select>
+  <p id="kind-hint" class="hint">{{.T "srv.kind_hint"}}</p>
   <label for="base_url">{{.T "srv.url"}}</label>
   <input id="base_url" name="base_url" type="url" required maxlength="2000" value="{{$s.BaseURL}}" placeholder="https://mail.example.com" aria-describedby="url-hint">
   <p id="url-hint" class="hint">{{.T "srv.url_hint"}}</p>
+  <label for="api_url">{{.T "srv.api_url"}}</label>
+  <input id="api_url" name="api_url" type="url" maxlength="2000" value="{{$s.APIURL}}" aria-describedby="api-url-hint">
+  <p id="api-url-hint" class="hint">{{.T "srv.api_url_hint"}}</p>
   <div class="check">
     <input id="tls_skip_verify" name="tls_skip_verify" type="checkbox" value="1"{{if $s.TLSSkipVerify}} checked{{end}} aria-describedby="tls-warn">
     <label for="tls_skip_verify">{{.T "srv.tls_skip_label"}}</label>
@@ -22,6 +26,98 @@
   <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
 </form>
 {{if $s.ID}}
+{{if $d.Caps.ListAccounts}}
+<div class="grid2">
+<section class="card" aria-labelledby="api-h">
+  <h2 id="api-h">{{.T "srv.api_title"}}</h2>
+  <p class="muted">{{.T (printf "srv.api_help_%s" $s.Kind)}}</p>
+  <p>{{if $s.HasAPIKey}}<span class="badge st-success">{{.T "srv.api_key_set"}}</span>{{else}}<span class="badge">{{.T "srv.api_key_none"}}</span>{{end}}
+    {{if $s.LastAPIError}}<span class="badge st-failed">{{.T "srv.api_last_failed"}}</span>{{else if $s.LastAPICheckAt}}<span class="muted small">{{.T "srv.api_last_ok"}} {{.Time $s.LastAPICheckAt}}</span>{{end}}</p>
+  <form method="post" action="/admin/servers/{{$s.ID}}/api-key" class="stack" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="api_key">{{if $s.HasAPIKey}}{{.T "srv.api_key_replace"}}{{else}}{{.T "srv.api_key"}}{{end}}</label>
+    <input id="api_key" name="api_key" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="key-hint">
+    <p id="key-hint" class="hint">{{.T "srv.write_only"}}</p>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button>
+      {{if $s.HasAPIKey}}<button class="btn danger" type="submit" name="clear" value="1" formnovalidate>{{.T "srv.api_key_clear"}}</button>{{end}}</div>
+  </form>
+  {{if $s.HasAPIKey}}
+  <form method="post" action="/admin/servers/{{$s.ID}}/test-api" hx-post="/admin/servers/{{$s.ID}}/test-api" hx-target="#api-result" hx-select="#api-result" hx-swap="outerHTML" hx-disabled-elt="find button" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{.T "srv.api_test"}}</button>
+  </form>
+  {{end}}
+  <div id="api-result" aria-live="polite">
+  {{with $d.APITest}}
+    {{if .OK}}<p class="flash ok" role="status">{{$.T "srv.api_ok" .Count}}</p>
+    {{else}}<div class="flash err" role="alert"><p>{{$.T (printf "perr.%s" .ErrKind)}}</p>{{with .Msg}}<p class="small"><code class="wrap-any">{{.}}</code></p>{{end}}</div>{{end}}
+  {{end}}
+  </div>
+</section>
+
+<section class="card" aria-labelledby="svc-h">
+  <h2 id="svc-h">{{.T "srv.service_title"}}</h2>
+  {{if $d.Caps.ServiceAccount}}
+  <p class="muted">{{.T "srv.service_help"}}</p>
+  {{if $s.HasServiceAccount}}<p><span class="badge st-success">{{.T "srv.service_set"}}</span> <code>{{$s.ServiceUsername}}</code></p>{{end}}
+  <form method="post" action="/admin/servers/{{$s.ID}}/service-account" class="stack" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="service_username">{{.T "srv.service_username"}}</label>
+    <input id="service_username" name="service_username" maxlength="254" value="{{$s.ServiceUsername}}" placeholder="archiver@example.com">
+    <label for="service_secret">{{.T "srv.service_secret"}}</label>
+    <input id="service_secret" name="service_secret" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="svc-hint">
+    <p id="svc-hint" class="hint">{{.T "srv.write_only"}}</p>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button>
+      {{if $s.HasServiceAccount}}<button class="btn danger" type="submit" name="clear" value="1" formnovalidate>{{.T "srv.service_clear"}}</button>{{end}}</div>
+  </form>
+  {{else}}
+  <p class="muted">{{.T "srv.service_unsupported_mailcow"}}</p>
+  {{end}}
+</section>
+</div>
+
+{{if $s.HasAPIKey}}
+<section class="card" aria-labelledby="disc-h">
+  <h2 id="disc-h">{{.T "srv.discover_title"}}</h2>
+  <p class="muted">{{.T "srv.discover_help"}}</p>
+  <div class="actions">
+    <form method="post" action="/admin/servers/{{$s.ID}}/discover" class="inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="btn primary" type="submit">{{.T "srv.discover"}}</button>
+    </form>
+    <form method="post" action="/admin/servers/{{$s.ID}}/removed" class="inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="btn" type="submit">{{.T "srv.removed_check"}}</button>
+    </form>
+  </div>
+  {{if $d.RemovedChecked}}
+  <div id="removed" aria-live="polite">
+  {{if $d.Removed}}
+    <p class="notice warn">{{.T "srv.removed_found" (len $d.Removed)}}</p>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "srv.removed_check"}}"><table>
+      <thead><tr><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "srv.removed_reason"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col"><span class="visually-hidden">{{.T "acc.disable"}}</span></th></tr></thead>
+      <tbody>
+      {{range $d.Removed}}
+        <tr><td><a href="/admin/accounts/{{.ID}}">{{.Email}}</a></td>
+          <td>{{$.T (printf "srv.removed_%s" .Reason)}}</td>
+          <td>{{if .Enabled}}{{$.T "srv.sync_on"}}{{else}}<span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+          <td>{{if .Enabled}}<form method="post" action="/admin/accounts/{{.ID}}/disable" class="inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button class="btn small" type="submit">{{$.T "srv.disable_sync"}}</button></form>{{end}}</td></tr>
+      {{end}}
+      </tbody>
+    </table></div>
+    <p class="hint">{{.T "srv.removed_hint"}}</p>
+  {{else}}
+    <p class="flash ok" role="status">{{.T "srv.removed_none"}}</p>
+  {{end}}
+  </div>
+  {{end}}
+</section>
+{{end}}
+{{else}}
+<p class="notice">{{.T "srv.no_listing"}}</p>
+{{end}}
+
 <section class="card danger-zone">
   <h2>{{.T "form.danger"}}</h2>
   {{if eq .Data.Accounts 0}}

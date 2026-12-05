@@ -8,7 +8,7 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 
 ## Status
 
-**Frühe Entwicklung, Meilenstein M3 (Suche + Export).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI). Noch nicht: Provider-Import (M4). Noch nicht für Produktivdaten geeignet.
+**Frühe Entwicklung, Meilenstein M4 (Provider-Import).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI) sowie ein Import-Assistent, der die Konten eines Mailcow- oder Stalwart-Servers über dessen Verwaltungs-API auflistet und viele auf einmal archiviert (Stalwart-Dienstkonto oder App-Passwörter pro Benutzer). Noch nicht: Benachrichtigungen, Metriken, Aufbewahrung (M5), Restore (M6). Noch nicht für Produktivdaten geeignet.
 
 ## Roadmap
 
@@ -52,7 +52,26 @@ Danach in der Web-Oberfläche anmelden. Admins müssen direkt nach dem ersten Pa
 
 Notfallzugang per CLI (alles im Audit-Log): `user list`, `user reset-password --username U`, `user reset-2fa --username U`, `user disable|enable --username U` (`enable` hebt auch eine Login-Sperre auf).
 
-### Account archivieren
+### Konten aus Mailcow oder Stalwart importieren
+
+1. Server → Server hinzufügen (Typ Stalwart oder Mailcow, Basis-URL). Auf der Serverseite den **API-Schlüssel** hinterlegen (nur schreibbar): Stalwart: API-Schlüssel eines Kontos, das auf `authenticate`, `sysAccountQuery`, `sysAccountGet` beschränkt ist; Mailcow: ein **schreibgeschützter** API-Schlüssel, die IP dieses Hosts in der Freigabeliste. „API testen“ zeigt, wie viele Konten der Schlüssel auflisten kann.
+2. Nur Stalwart, optional: ein **Dienstkonto** (Login + Passwort eines Kontos nur mit `authenticate` und `impersonate`), dann sind keine Passwörter pro Benutzer nötig.
+3. Konten → Konten importieren: Server wählen, Konten filtern/auswählen (bereits archivierte sind markiert), Dienstkonto oder App-Passwörter wählen (ein Feld pro Konto; leer = übersprungen), optional Intervall und Benutzer mit Zugriff.
+4. Der Assistent legt die Konten an, testet jede DAV-Verbindung und zeigt das Ergebnis (fehlgeschlagene werden deaktiviert angelegt, sofern nicht abgewählt), danach „Angelegte Konten jetzt synchronisieren“.
+
+Mailcow bietet keinen unterstützten Dienstkonto-Modus für DAV; pro Postfach ein App-Passwort nur mit dem Protokoll „DAV“ anlegen. Einrichtung, minimale Rechte und Bedrohungshinweise: [docs/providers.de.md](docs/providers.de.md). Die Serverseite bietet außerdem „Neue Konten entdecken“ und „Auf entfernte Konten prüfen“ (nur informativ, es wird nichts gelöscht).
+
+Per CLI (alles im Audit-Log; Geheimnisse nur über stdin):
+
+```sh
+printf '%s\n' "$API_KEY" | arch server set-api-key --id 1
+printf '%s\n' "$SVC_PW"  | arch server set-service-account --id 1 --username archiver@example.com
+arch provider list-accounts --server 1 [--json]
+arch provider import --server 1 --all-new --auth-mode service_account
+printf 'alice@example.com\t%s\n' "$APP_PW" | arch provider import --server 2 --email alice@example.com --auth-mode app_password
+```
+
+### Account manuell archivieren
 
 In der Web-Oberfläche: Server → Server hinzufügen, dann Konten → Konto hinzufügen (das DAV-Passwort wird verschlüsselt gespeichert und kann nur ersetzt, nie angezeigt werden), „Verbindung testen“, „Jetzt synchronisieren“. Dasselbe geht per CLI:
 
@@ -66,7 +85,7 @@ arch sync --account 1        # sofort synchronisieren, gibt eine Zusammenfassung
 arch account list
 ```
 
-Stalwart-Service-Account-Modus: `--auth-mode service_account --username 'alice@example.com%archiver@example.com'` mit dem Passwort des Kontos `archiver` (braucht die Berechtigung `impersonate`). Der Scheduler in `serve` synchronisiert jeden aktiven Account alle `ARCHIVER_SYNC_INTERVAL` (pro Account mit `--interval` überschreibbar). Weitere Befehle: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <befehl> --help` zeigt die Flags.
+Stalwart-Service-Account-Modus: Ist am Server ein Dienstkonto hinterlegt, nutzt `account add --use-service-account` dieses (der Login `alice@example.com%archiver@example.com` wird automatisch gebildet); die ältere Form pro Account `--username 'alice@example.com%archiver@example.com'` mit dem Passwort von `archiver` funktioniert weiterhin. Der Scheduler in `serve` synchronisiert jeden aktiven Account alle `ARCHIVER_SYNC_INTERVAL` (pro Account mit `--interval` überschreibbar). Weitere Befehle: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <befehl> --help` zeigt die Flags.
 
 ### Suche
 

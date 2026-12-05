@@ -8,7 +8,7 @@ A one-way **CalDAV/CardDAV archive**: it periodically pulls calendars, tasks and
 
 ## Status
 
-**Early development, milestone M3 (search + export).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion history, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, an archive browser with version history, raw view, diff and download, full-text search across all visible accounts, and ZIP export of accounts or collections (also as of a past point in time, web and CLI). Not yet: provider import (M4). Not ready for production data.
+**Early development, milestone M4 (provider import).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion history, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, an archive browser with version history, raw view, diff and download, full-text search across all visible accounts, and ZIP export of accounts or collections (also as of a past point in time, web and CLI), and an import wizard that lists the accounts of a Mailcow or Stalwart server via its management API and archives many at once (Stalwart service account or per-user app passwords). Not yet: notifications, metrics, retention (M5), restore (M6). Not ready for production data.
 
 ## Roadmap
 
@@ -52,7 +52,26 @@ Then open the web UI and sign in. Admins must set up TOTP (authenticator app) ri
 
 Recovery from the CLI (all audited): `user list`, `user reset-password --username U`, `user reset-2fa --username U`, `user disable|enable --username U` (`enable` also clears a login lockout).
 
-### Archive an account
+### Import accounts from Mailcow or Stalwart
+
+1. Servers → Add server (type Stalwart or Mailcow, base URL). On the server page store the **API key** (write-only): Stalwart: an API key of an account limited to `authenticate`, `sysAccountQuery`, `sysAccountGet`; Mailcow: a **read-only** API key with this host's IP in the allow list. "Test API" shows how many accounts the key can list.
+2. Stalwart only, optional: a **service account** (login + password of an account with just `authenticate` and `impersonate`) so no per-user passwords are needed.
+3. Accounts → Import accounts: pick the server, filter/select accounts (archived ones are marked), choose service account or app passwords (one field per account; empty = skipped), optionally an interval and users to give access.
+4. The wizard creates the accounts, tests each DAV connection and shows the result (failed ones are created disabled unless you untick that), then "Sync created accounts now".
+
+Mailcow has no supported service-account mode for DAV; create a per-mailbox app password with only the protocol "DAV". Setup details, least-privilege roles and threat notes: [docs/providers.md](docs/providers.md). The server page also offers "Discover new accounts" and "Check for removed accounts" (informational, nothing is deleted).
+
+CLI equivalents (all audited; secrets only via stdin):
+
+```sh
+printf '%s\n' "$API_KEY" | arch server set-api-key --id 1
+printf '%s\n' "$SVC_PW"  | arch server set-service-account --id 1 --username archiver@example.com
+arch provider list-accounts --server 1 [--json]
+arch provider import --server 1 --all-new --auth-mode service_account
+printf 'alice@example.com\t%s\n' "$APP_PW" | arch provider import --server 2 --email alice@example.com --auth-mode app_password
+```
+
+### Archive an account manually
 
 In the web UI: Servers → Add server, then Accounts → Add account (the DAV password is stored encrypted and can only be replaced, never shown), "Test connection", "Sync now". The same is possible on the CLI:
 
@@ -66,7 +85,7 @@ arch sync --account 1        # sync now, prints a summary
 arch account list
 ```
 
-Stalwart service-account mode: `--auth-mode service_account --username 'alice@example.com%archiver@example.com'` with the password of the `archiver` account (which needs the `impersonate` permission). The scheduler in `serve` syncs every enabled account each `ARCHIVER_SYNC_INTERVAL` (per-account `--interval` overrides). Other commands: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <command> --help` shows flags.
+Stalwart service-account mode: with a service account stored on the server, `account add --use-service-account` uses it (login `alice@example.com%archiver@example.com` is formed automatically); the older per-account form `--username 'alice@example.com%archiver@example.com'` with the `archiver` password still works. The scheduler in `serve` syncs every enabled account each `ARCHIVER_SYNC_INTERVAL` (per-account `--interval` overrides). Other commands: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <command> --help` shows flags.
 
 ### Search
 

@@ -95,6 +95,12 @@ func AccountAAD(accountID int64, column string) []byte {
 	return fmt.Appendf(nil, "archive_accounts:%d:%s", accountID, column)
 }
 
+// ServerAAD binds a secret to a source_servers row and column
+// ("api_key" or "service_secret").
+func ServerAAD(serverID int64, column string) []byte {
+	return fmt.Appendf(nil, "source_servers:%d:%s", serverID, column)
+}
+
 // UserAAD binds a secret to a users row and column (e.g. "totp").
 func UserAAD(userID int64, column string) []byte {
 	return fmt.Appendf(nil, "users:%d:%s", userID, column)

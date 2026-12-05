@@ -1,0 +1,32 @@
+{{define "content"}}{{$d := .Data}}
+<h1>{{.T "import.title"}}</h1>
+{{template "import_steps" .}}
+<p class="muted">{{.T "import.intro"}}</p>
+{{with $d.Result}}{{if not .OK}}
+<div class="flash err" role="alert"><p>{{$.T (printf "perr.%s" .ErrKind)}}</p>{{with .Msg}}<p class="small"><code class="wrap-any">{{.}}</code></p>{{end}}</div>
+{{end}}{{end}}
+{{if $d.Servers}}
+<form method="post" action="/admin/import" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <fieldset class="choices">
+    <legend>{{.T "import.pick_server"}}</legend>
+    {{range $d.Servers}}
+    <div class="check">
+      <input id="srv{{.ID}}" name="server_id" type="radio" value="{{.ID}}"{{if eq .ID $d.ServerID}} checked{{end}}{{if or (not .Caps.ListAccounts) (not .HasAPIKey)}} disabled{{end}} aria-describedby="srv{{.ID}}-info">
+      <label for="srv{{.ID}}"><strong>{{.Name}}</strong> <span class="badge">{{$.T (printf "srv.kind_%s" .Kind)}}</span>
+        <span id="srv{{.ID}}-info" class="muted small">
+        {{if not .Caps.ListAccounts}}{{$.T "import.no_listing"}}
+        {{else if not .HasAPIKey}}{{$.T "import.no_key"}} <a href="/admin/servers/{{.ID}}">{{$.T "import.configure"}}</a>
+        {{else}}{{.BaseURL}}{{if .LastAPIError}} · <span class="error-text">{{$.T "srv.api_last_failed"}}</span>{{else if .LastAPICheckAt}} · {{$.T "srv.api_last_ok"}} {{$.Time .LastAPICheckAt}}{{end}}
+          {{if .HasServiceAccount}} · {{$.T "import.has_service"}}{{end}}{{end}}
+        </span></label>
+    </div>
+    {{end}}
+  </fieldset>
+  <div class="actions"><button class="btn primary" type="submit">{{.T "import.load_accounts"}}</button>
+    <a href="/admin/servers/new">{{.T "srv.add"}}</a></div>
+</form>
+{{else}}
+<p class="empty">{{.T "acc.need_server"}} <a href="/admin/servers/new">{{.T "srv.add"}}</a></p>
+{{end}}
+{{end}}

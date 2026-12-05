@@ -184,6 +184,20 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /admin/servers/{id}", lvAdmin, s.adminServerForm)
 	h("POST /admin/servers/{id}", lvAdmin, s.adminServerSave)
 	h("POST /admin/servers/{id}/delete", lvAdmin, s.adminServerDelete)
+	h("POST /admin/servers/{id}/api-key", lvAdmin, s.adminServerAPIKey)
+	h("POST /admin/servers/{id}/service-account", lvAdmin, s.adminServerServiceAccount)
+	h("POST /admin/servers/{id}/test-api", lvAdmin, s.adminServerTestAPI)
+	h("POST /admin/servers/{id}/discover", lvAdmin, s.importCreate)
+	h("POST /admin/servers/{id}/removed", lvAdmin, s.adminServerRemoved)
+
+	h("GET /admin/import", lvAdmin, s.importStart)
+	h("POST /admin/import", lvAdmin, s.importCreate)
+	h("GET /admin/import/{id}/accounts", lvAdmin, s.importAccounts)
+	h("POST /admin/import/{id}/accounts", lvAdmin, s.importAccountsPost)
+	h("GET /admin/import/{id}/auth", lvAdmin, s.importAuth)
+	h("POST /admin/import/{id}/auth", lvAdmin, s.importAuthPost)
+	h("GET /admin/import/{id}/done", lvAdmin, s.importDone)
+	h("POST /admin/import/{id}/sync", lvAdmin, s.importSync)
 
 	h("GET /admin/accounts", lvAdmin, s.adminAccounts)
 	h("GET /admin/accounts/new", lvAdmin, s.adminAccountNew)
@@ -263,6 +277,9 @@ func (s *Server) cleanupSessions(ctx context.Context) {
 			s.opts.Logger.Warn("session cleanup failed", "err", err)
 		} else if n > 0 {
 			s.opts.Logger.Debug("expired sessions removed", "count", n)
+		}
+		if _, err := s.st.DeleteExpiredWizards(ctx); err != nil && ctx.Err() == nil {
+			s.opts.Logger.Warn("import wizard cleanup failed", "err", err)
 		}
 		select {
 		case <-ctx.Done():
