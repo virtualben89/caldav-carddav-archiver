@@ -1,0 +1,42 @@
+{{define "content"}}{{$d := .Data}}
+<div class="titlebar"><h1>{{.T "audit.title"}}</h1>{{if $d.CSVURL}}<a class="btn" href="{{$d.CSVURL}}">{{.T "audit.csv"}}</a>{{end}}</div>
+<form method="get" action="/admin/audit" class="filters" role="search">
+  <div><label for="actor">{{.T "audit.actor"}}</label><input id="actor" name="actor" maxlength="100" value="{{$d.F.Actor}}"></div>
+  <div><label for="action">{{.T "audit.action"}}</label>
+    <select id="action" name="action">
+      <option value="">{{.T "audit.all_actions"}}</option>
+      {{range $d.Actions}}<option value="{{.}}"{{if eq . $d.F.Action}} selected{{end}}>{{$.ActionLabel .}}</option>{{end}}
+    </select></div>
+  <div><label for="target_type">{{.T "audit.target_type"}}</label><input id="target_type" name="target_type" maxlength="50" value="{{$d.F.TargetType}}"></div>
+  <div><label for="target_id">{{.T "audit.target_id"}}</label><input id="target_id" name="target_id" maxlength="50" value="{{$d.F.TargetID}}"></div>
+  <div><label for="from">{{.T "audit.from"}}</label><input id="from" name="from" type="date" value="{{$d.F.From}}"></div>
+  <div><label for="to">{{.T "audit.to"}}</label><input id="to" name="to" type="date" value="{{$d.F.To}}"></div>
+  <div class="grow"><label for="q">{{.T "audit.text"}}</label><input id="q" name="q" type="search" maxlength="200" value="{{$d.F.Q}}"></div>
+  <div><button class="btn" type="submit">{{.T "items.apply"}}</button> <a href="/admin/audit">{{.T "audit.reset"}}</a></div>
+</form>
+{{if $d.Entries}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "audit.title"}}"><table class="audit">
+  <thead><tr>
+    <th scope="col">{{.T "audit.time"}}</th><th scope="col">{{.T "audit.actor"}}</th><th scope="col">{{.T "audit.action"}}</th>
+    <th scope="col">{{.T "audit.target"}}</th><th scope="col">{{.T "audit.details"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $d.Entries}}
+    <tr>
+      <td>{{$.Time .TS}}</td>
+      <td class="small wrap-any">{{.Actor}}</td>
+      <td>{{$.ActionLabel .Action}}<div class="muted small"><code>{{.Action}}</code></div></td>
+      <td class="small">{{if .TargetType}}{{.TargetType}} {{.TargetID}}{{else}}{{$.Dash}}{{end}}</td>
+      <td>{{if ne (len .Details) 2}}<details><summary>{{$.T "audit.show"}}</summary><pre class="raw small">{{prettyjson .Details}}</pre></details>{{else}}{{$.Dash}}{{end}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+<nav class="pager" aria-label="{{.T "items.pages"}}">
+  {{if not $d.First}}<a href="/admin/audit?{{with $d.F}}actor={{.Actor}}&amp;action={{.Action}}&amp;target_type={{.TargetType}}&amp;target_id={{.TargetID}}&amp;from={{.From}}&amp;to={{.To}}&amp;q={{.Q}}{{end}}">« {{.T "audit.newest"}}</a>{{end}}
+  {{if $d.NextURL}}<a href="{{$d.NextURL}}" rel="next">{{.T "audit.older"}} ›</a>{{end}}
+</nav>
+{{else}}
+<p class="empty">{{.T "audit.none"}}</p>
+{{end}}
+{{end}}

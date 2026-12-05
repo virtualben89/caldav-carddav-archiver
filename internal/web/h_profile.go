@@ -17,6 +17,7 @@ type profileData struct {
 	CurrentID   []byte
 	CodesLeft   int
 	Required2FA bool
+	Security    []store.AuditEntry // own security events
 }
 
 // IsCurrent reports whether x is the viewing session.
@@ -32,7 +33,9 @@ func (s *Server) renderProfile(w http.ResponseWriter, r *http.Request, a *Auth, 
 	var err error
 	if d.Sessions, err = s.st.ListSessions(ctx, a.User.ID); err == nil {
 		if d.CodesLeft, err = s.st.RecoveryCodesLeft(ctx, a.User.ID); err == nil {
-			d.Required2FA, err = s.needs2FA(ctx, &a.User)
+			if d.Required2FA, err = s.needs2FA(ctx, &a.User); err == nil {
+				d.Security, err = s.st.SecurityEvents(ctx, a.User.ID, 20)
+			}
 		}
 	}
 	if err != nil {

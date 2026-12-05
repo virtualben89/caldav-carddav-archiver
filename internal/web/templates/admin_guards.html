@@ -1,0 +1,42 @@
+{{define "content"}}
+<h1>{{.T "guards.title"}}</h1>
+<p>{{.T "guards.intro"}}</p>
+{{range .Data}}
+<section class="card" aria-labelledby="g{{.CollectionID}}-h">
+  <h2 id="g{{.CollectionID}}-h"><a href="/archive/collections/{{.CollectionID}}">{{or .CollectionName .CollectionHref}}</a>
+    <span class="muted small">· <a href="/admin/accounts/{{.AccountID}}">{{.AccountEmail}}</a></span></h2>
+  <dl class="facts">
+    <div><dt>{{$.T "guards.scope"}}</dt><dd>{{$.T (printf "guards.scope_%s" .Scope)}}</dd></div>
+    {{if eq .Scope "items"}}<div><dt>{{$.T "guards.withheld"}}</dt><dd>{{.Withheld}} / {{.Active}}</dd></div>{{end}}
+    <div><dt>{{$.T "guards.detected"}}</dt><dd>{{$.Time .DetectedAt}}</dd></div>
+    <div><dt>{{$.T "guards.updated"}}</dt><dd>{{$.Time .UpdatedAt}}</dd></div>
+  </dl>
+  <p class="small error-text">{{$.Err .Reason}}</p>
+  {{if .Items}}
+  <details>
+    <summary>{{$.TN "guards.items" (len .Items)}}</summary>
+    <ul class="plain small">
+    {{range .Items}}<li><a href="/archive/items/{{.ID}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a> <span class="muted">{{$.T (printf "kind.%s" .Kind)}}</span> <code class="wrap-any">{{.Href}}</code></li>{{end}}
+    </ul>
+  </details>
+  {{end}}
+  {{if .Override}}
+  <p><span class="badge st-running">{{$.T "guards.approved"}}</span> {{$.T "guards.approved_hint"}}</p>
+  {{else}}
+  <p class="hint"><strong>{{$.T "guards.apply_label"}}</strong> {{$.T "guards.apply_hint"}}<br><strong>{{$.T "guards.keep_label"}}</strong> {{$.T "guards.keep_hint"}}</p>
+  <div class="actions">
+    <form method="post" action="/admin/guards/{{.CollectionID}}/apply" class="inline">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <button class="btn danger" type="submit">{{$.T "guards.apply"}}</button>
+    </form>
+    <form method="post" action="/admin/guards/{{.CollectionID}}/keep" class="inline">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <button class="btn" type="submit">{{$.T "guards.keep"}}</button>
+    </form>
+  </div>
+  {{end}}
+</section>
+{{else}}
+<p class="empty">{{.T "guards.none"}}</p>
+{{end}}
+{{end}}

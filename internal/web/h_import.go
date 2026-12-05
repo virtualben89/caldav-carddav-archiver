@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/importer"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/jobs"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
@@ -65,10 +66,7 @@ func (s *Server) listRemote(ctx context.Context, actor string, sv store.Server) 
 
 // --- server page: API key, service account, test, discover, removed ---
 
-type removedRow struct {
-	store.ServerAccount
-	Reason string // missing or inactive
-}
+type removedRow = jobs.Removed
 
 func (s *Server) serverPage(w http.ResponseWriter, r *http.Request, status int, id int64, edit func(*serverFormData, *Page)) {
 	sv, err := s.st.GetServer(r.Context(), id)
@@ -158,19 +156,7 @@ func (s *Server) adminServerRemoved(w http.ResponseWriter, r *http.Request, a *A
 			s.serverError(w, r, err)
 			return
 		}
-		byEmail := map[string]provider.RemoteAccount{}
-		for _, ra := range remote {
-			byEmail[strings.ToLower(ra.Email)] = ra
-		}
-		for _, acc := range accs {
-			ra, ok := byEmail[strings.ToLower(acc.Email)]
-			switch {
-			case !ok:
-				rows = append(rows, removedRow{acc, "missing"})
-			case !ra.Active:
-				rows = append(rows, removedRow{acc, "inactive"})
-			}
-		}
+		rows = jobs.FindRemoved(remote, accs)
 	}
 	s.serverPage(w, r, http.StatusOK, id, func(d *serverFormData, _ *Page) {
 		d.APITest, d.RemovedChecked, d.Removed = res, res.OK, rows

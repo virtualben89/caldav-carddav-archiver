@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -51,6 +52,13 @@ type Config struct {
 	SessionMaxAge      time.Duration  // absolute session lifetime, default 24h
 	InstanceName       string         // UI title and TOTP issuer
 	Location           *time.Location // UI timezone (ARCHIVER_TIMEZONE), default UTC
+
+	// Prometheus /metrics (off by default). Enabled requires a bearer token
+	// or a separate listen address.
+	Metrics              bool
+	MetricsToken         string // secret
+	MetricsAddr          string // "" = served on ListenAddr
+	MetricsAccountLabels string // id or email
 }
 
 // SecureCookies resolves CookieSecure: auto means "BaseURL is https".
@@ -201,6 +209,35 @@ func Load(getenv func(string) string) (*Config, error) {
 			errs = append(errs, errors.New("ARCHIVER_TIMEZONE: must be an IANA zone name such as Europe/Berlin"))
 		} else {
 			c.Location = loc
+		}
+	}
+
+	switch m := strings.ToLower(get("ARCHIVER_METRICS")); m {
+	case "", "off", "false":
+	case "on", "true":
+		c.Metrics = true
+	default:
+		errs = append(errs, errors.New("ARCHIVER_METRICS: must be on or off"))
+	}
+	c.MetricsToken = get("ARCHIVER_METRICS_TOKEN")
+	c.MetricsAddr = get("ARCHIVER_METRICS_ADDR")
+	c.MetricsAccountLabels = strings.ToLower(get("ARCHIVER_METRICS_ACCOUNT_LABELS"))
+	switch c.MetricsAccountLabels {
+	case "":
+		c.MetricsAccountLabels = "id"
+	case "id", "email":
+	default:
+		errs = append(errs, errors.New("ARCHIVER_METRICS_ACCOUNT_LABELS: must be id or email"))
+	}
+	if c.MetricsToken != "" && len(c.MetricsToken) < 16 {
+		errs = append(errs, errors.New("ARCHIVER_METRICS_TOKEN: at least 16 characters"))
+	}
+	if c.Metrics && c.MetricsToken == "" && c.MetricsAddr == "" {
+		errs = append(errs, errors.New("ARCHIVER_METRICS=on needs ARCHIVER_METRICS_TOKEN or a separate ARCHIVER_METRICS_ADDR"))
+	}
+	if c.MetricsAddr != "" {
+		if _, _, err := net.SplitHostPort(c.MetricsAddr); err != nil {
+			errs = append(errs, errors.New("ARCHIVER_METRICS_ADDR: must be host:port, e.g. 127.0.0.1:9090"))
 		}
 	}
 

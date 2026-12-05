@@ -1,0 +1,124 @@
+{{define "content"}}{{$d := .Data}}{{$c := $d.Channel}}{{$cfg := $c.Config}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/settings">{{.T "nav.settings"}}</a> › <a href="/admin/notifications">{{.T "notify.title"}}</a> › <span aria-current="page">{{or $c.Name (.T "notify.new")}}</span></nav>
+<h1>{{or $c.Name (.T "notify.new")}}</h1>
+
+{{if $c.ID}}
+<div class="actions">
+  <form method="post" action="/admin/notifications/{{$c.ID}}/test" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn primary" type="submit">{{.T "notify.send_test"}}</button>
+  </form>
+  <form method="post" action="/admin/notifications/{{$c.ID}}/delete" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn danger" type="submit">{{.T "form.delete"}}</button>
+  </form>
+</div>
+{{end}}
+
+<form method="post" action="/admin/notifications/{{if $c.ID}}{{$c.ID}}{{else}}new{{end}}" class="card stack chan-form">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <label for="name">{{.T "srv.name"}}</label>
+  <input id="name" name="name" required maxlength="100" value="{{$c.Name}}">
+  <label for="kind">{{.T "srv.kind"}}</label>
+  <select id="kind" name="kind">
+    {{range $d.Kinds}}<option value="{{.}}"{{if eq . $c.Kind}} selected{{end}}>{{$.T (printf "notify.kind_%s" .)}}</option>{{end}}
+  </select>
+  <p class="hint">{{.T "notify.kind_hint"}}</p>
+  <div class="check"><input id="enabled" name="enabled" type="checkbox" value="1"{{if $c.Enabled}} checked{{end}}><label for="enabled">{{.T "notify.enabled"}}</label></div>
+
+  <fieldset class="kf k-smtp stack">
+    <legend>{{.T "notify.kind_smtp"}}</legend>
+    <label for="host">{{.T "notify.host"}}</label>
+    <input id="host" name="host" maxlength="253" value="{{$cfg.Host}}">
+    <label for="port">{{.T "notify.port"}}</label>
+    <input id="port" name="port" type="number" min="1" max="65535" value="{{or $cfg.Port 587}}">
+    <label for="tls">{{.T "notify.tls"}}</label>
+    <select id="tls" name="tls">
+      {{range $m := (list "starttls" "tls" "none")}}<option value="{{$m}}"{{if eq $m $cfg.TLS}} selected{{end}}>{{$.T (printf "notify.tls_%s" $m)}}</option>{{end}}
+    </select>
+    {{if eq $cfg.TLS "none"}}<p class="notice warn">{{.T "notify.tls_none_warning"}}</p>{{else}}<p class="hint">{{.T "notify.tls_none_warning"}}</p>{{end}}
+    <label for="username">{{.T "acc.username"}}</label>
+    <input id="username" name="username" maxlength="254" autocomplete="off" value="{{$cfg.Username}}">
+    <label for="password">{{.T "login.password"}}</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" maxlength="4096">
+    <label for="from">{{.T "notify.from"}}</label>
+    <input id="from" name="from" maxlength="254" value="{{$cfg.From}}" placeholder="Archiver &lt;archiver@example.com&gt;">
+    <label for="to">{{.T "notify.to"}}</label>
+    <textarea id="to" name="to" rows="3" maxlength="5000" aria-describedby="to-hint">{{$d.To}}</textarea>
+    <p id="to-hint" class="hint">{{.T "notify.to_hint"}}</p>
+    <label for="ca_pem">{{.T "srv.ca_pem"}}</label>
+    <textarea id="ca_pem" name="ca_pem" rows="3" maxlength="65536">{{$cfg.CAPEM}}</textarea>
+  </fieldset>
+
+  <fieldset class="kf k-gotify k-ntfy k-webhook stack">
+    <legend>{{.T "notify.http"}}</legend>
+    <label for="url">{{.T "notify.url"}}</label>
+    <input id="url" name="url" type="url" maxlength="2000" value="{{$cfg.URL}}" aria-describedby="url-hint">
+    <p id="url-hint" class="hint">{{.T "notify.url_hint"}}</p>
+    <label for="priority" class="kf k-gotify k-ntfy">{{.T "notify.priority"}}</label>
+    <input id="priority" name="priority" type="number" min="0" max="10" value="{{$cfg.Priority}}" class="kf k-gotify k-ntfy" aria-describedby="prio-hint">
+    <p id="prio-hint" class="hint kf k-gotify k-ntfy">{{.T "notify.priority_hint"}}</p>
+    <label for="topic" class="kf k-ntfy">{{.T "notify.topic"}}</label>
+    <input id="topic" name="topic" maxlength="64" value="{{$cfg.Topic}}" class="kf k-ntfy">
+    <label for="tags" class="kf k-ntfy">{{.T "notify.tags"}}</label>
+    <input id="tags" name="tags" maxlength="400" value="{{$d.Tags}}" class="kf k-ntfy">
+    <label for="auth" class="kf k-ntfy k-webhook">{{.T "notify.auth"}}</label>
+    <select id="auth" name="auth" class="kf k-ntfy k-webhook">
+      {{range $m := (list "none" "token" "basic" "bearer" "header")}}<option value="{{$m}}"{{if eq $m $cfg.Auth}} selected{{end}}>{{$.T (printf "notify.auth_%s" $m)}}</option>{{end}}
+    </select>
+    <p class="hint kf k-ntfy k-webhook">{{.T "notify.auth_hint"}}</p>
+    <label for="basic_user" class="kf k-ntfy">{{.T "notify.basic_user"}}</label>
+    <input id="basic_user" name="basic_user" maxlength="254" autocomplete="off" value="{{$cfg.BasicUser}}" class="kf k-ntfy">
+    <label for="header_name" class="kf k-webhook">{{.T "notify.header_name"}}</label>
+    <input id="header_name" name="header_name" maxlength="64" value="{{$cfg.HeaderName}}" class="kf k-webhook" placeholder="X-Api-Key">
+    <label for="token">{{.T "notify.token"}}</label>
+    <input id="token" name="token" type="password" autocomplete="new-password" maxlength="4096">
+    <label for="password2" class="kf k-ntfy">{{.T "notify.basic_password"}}</label>
+    <input id="password2" name="basic_password" type="password" autocomplete="new-password" maxlength="4096" class="kf k-ntfy">
+    <label for="header_value" class="kf k-webhook">{{.T "notify.header_value"}}</label>
+    <input id="header_value" name="header_value" type="password" autocomplete="new-password" maxlength="4096" class="kf k-webhook">
+    <div class="check kf k-webhook"><input id="sign" name="sign" type="checkbox" value="1"{{if $cfg.Sign}} checked{{end}}><label for="sign">{{.T "notify.sign"}}</label></div>
+    <label for="hmac_secret" class="kf k-webhook">{{.T "notify.hmac_secret"}}</label>
+    <input id="hmac_secret" name="hmac_secret" type="password" autocomplete="new-password" maxlength="4096" class="kf k-webhook">
+    <p class="hint kf k-webhook">{{.T "notify.webhook_hint"}}</p>
+  </fieldset>
+
+  <p class="hint">{{if $d.HasSecrets}}<span class="badge st-success">{{.T "notify.secrets_stored"}}</span> {{end}}{{.T "notify.secrets_hint"}}</p>
+  {{if $d.HasSecrets}}<div class="check"><input id="clear_secrets" name="clear_secrets" type="checkbox" value="1"><label for="clear_secrets">{{.T "notify.clear_secrets"}}</label></div>{{end}}
+
+  <fieldset>
+    <legend>{{.T "notify.events"}}</legend>
+    {{range $d.EventKinds}}<div class="check"><input id="ev-{{.}}" name="event" type="checkbox" value="{{.}}"{{if hasStr $c.Events .}} checked{{end}}><label for="ev-{{.}}">{{$.T (printf "event.%s" .)}}</label></div>{{end}}
+  </fieldset>
+  <label for="min_severity">{{.T "notify.min_severity"}}</label>
+  <select id="min_severity" name="min_severity">
+    {{range $d.Severities}}<option value="{{.}}"{{if eq . $c.MinSeverity}} selected{{end}}>{{$.T (printf "sev.%s" .)}}</option>{{end}}
+  </select>
+  <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+</form>
+
+{{if $c.ID}}
+<section aria-labelledby="log-h">
+  <h2 id="log-h">{{.T "notify.log"}}</h2>
+  {{if $d.Log}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "notify.log"}}"><table>
+    <thead><tr>
+      <th scope="col">{{.T "notify.event_time"}}</th><th scope="col">{{.T "notify.event"}}</th><th scope="col">{{.T "notify.severity"}}</th>
+      <th scope="col">{{.T "acc.status"}}</th><th scope="col" class="num">{{.T "notify.attempts"}}</th><th scope="col">{{.T "runs.error"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range $d.Log}}
+      <tr>
+        <td>{{$.Time .EventTS}}</td><td>{{$.T (printf "event.%s" .Kind)}}</td><td>{{$.T (printf "sev.%s" .Severity)}}</td>
+        <td><span class="badge {{if eq .Status "sent"}}st-success{{else if eq .Status "failed"}}st-failed{{else}}st-running{{end}}">{{$.T (printf "delivery.%s" .Status)}}</span>
+          {{if .FinishedAt}}<span class="small muted">{{$.Time .FinishedAt}}</span>{{end}}</td>
+        <td class="num">{{.Attempts}}</td>
+        <td class="small">{{or (short .LastError 200) $.Dash}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="empty">{{.T "notify.log_empty"}}</p>{{end}}
+</section>
+{{end}}
+{{end}}

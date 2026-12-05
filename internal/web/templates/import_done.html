@@ -34,6 +34,12 @@
     <button class="btn primary" type="submit">{{.T "import.sync_now"}}</button>
   </form>
   {{end}}
+  {{if $d.Counts.failed}}
+  <form method="post" action="/admin/import/{{$d.WizardID}}/retest" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{.T "retest.all_failed"}}</button>
+  </form>
+  {{end}}
   <a href="/admin/import/{{$d.WizardID}}/accounts?show=new">{{.T "import.import_more"}}</a>
   <a href="/admin/accounts">{{.T "nav.accounts"}}</a>
 </div>

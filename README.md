@@ -8,7 +8,7 @@ A one-way **CalDAV/CardDAV archive**: it periodically pulls calendars, tasks and
 
 ## Status
 
-**Early development, milestone M4 (provider import).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion history, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, an archive browser with version history, raw view, diff and download, full-text search across all visible accounts, and ZIP export of accounts or collections (also as of a past point in time, web and CLI), and an import wizard that lists the accounts of a Mailcow or Stalwart server via its management API and archives many at once (Stalwart service account or per-user app passwords). Not yet: notifications, metrics, retention (M5), restore (M6). Not ready for production data.
+**Early development, milestone M5 (operations).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion history, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, an archive browser with version history, raw view, diff and download, full-text search across all visible accounts, and ZIP export of accounts or collections (also as of a past point in time, web and CLI), and an import wizard that lists the accounts of a Mailcow or Stalwart server via its management API and archives many at once (Stalwart service account or per-user app passwords). M5 adds failure backoff with per-account jitter, admin overrides for deletions withheld by the safety guard, notifications (e-mail, Gotify, ntfy, signed JSON webhooks), Prometheus `/metrics`, per-account retention with dry run and GDPR purge, an audit log page with CSV export and a health summary on the dashboard (see [docs/operations.md](docs/operations.md)). Not yet: restore (M6). Not ready for production data.
 
 ## Roadmap
 
@@ -150,6 +150,10 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute web session lifetime (≥ 5m) |
 | `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Shown in the UI and used as TOTP issuer |
 | `ARCHIVER_TIMEZONE` | `UTC` | IANA zone (e.g. `Europe/Berlin`) in which the UI shows timestamps; stored times stay UTC. Invalid names fail at startup |
+| `ARCHIVER_METRICS` | `off` | `on` serves Prometheus metrics at `/metrics` (see [docs/operations.md](docs/operations.md)) |
+| `ARCHIVER_METRICS_TOKEN` | – | Bearer token required for `/metrics` (secret, ≥ 16 characters). Required with `ARCHIVER_METRICS=on` unless `ARCHIVER_METRICS_ADDR` is set |
+| `ARCHIVER_METRICS_ADDR` | – | Separate listen address for `/metrics` only, e.g. `127.0.0.1:9090` (the token still applies when set) |
+| `ARCHIVER_METRICS_ACCOUNT_LABELS` | `id` | `id` (account id label only) or `email` (adds the account address as label) |
 
 The web UI needs both `ARCHIVER_DATABASE_URL` and `ARCHIVER_MASTER_KEY`; without them only a "not configured" page is served.
 

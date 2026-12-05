@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"). Retention, notifications and restore are still target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"); M5 adds scheduling polish, safety-guard overrides, notifications, metrics, retention, purge and the audit log UI (see "Implemented in M5"). Restore is still target design.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3); `server set-api-key|set-service-account`, `provider list-accounts|import`, `account add --use-service-account` (M4).
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3); `server set-api-key|set-service-account`, `provider list-accounts|import`, `account add --use-service-account` (M4); `account purge` (M5).
 
 ## Data model (core)
 
@@ -125,11 +125,11 @@ Note: Stalwart answers an unknown sync token with an empty 207 instead of 403, s
 
 ### Safety guard
 
-A sync never applies deletions when (a) a full listing returns 0 members while the archive has active items, or (b) more than `ARCHIVER_DELETE_GUARD_PERCENT` % (default 50) of the collection's active items *and* more than `ARCHIVER_DELETE_GUARD_MIN` (default 10) would be deleted. Same for all collections of a kind disappearing at once. The run is `partial` with an explanatory error and the collection state is not advanced, so it is re-evaluated next time. Genuine mass deletions currently stay pending; an admin override is planned for M5.
+A sync never applies deletions when (a) a full listing returns 0 members while the archive has active items, or (b) more than `ARCHIVER_DELETE_GUARD_PERCENT` % (default 50) of the collection's active items *and* more than `ARCHIVER_DELETE_GUARD_MIN` (default 10) would be deleted. Same for all collections of a kind disappearing at once. The run is `partial` with an explanatory error and the collection state is not advanced, so it is re-evaluated next time. Genuine mass deletions stay pending until an admin applies or keeps them (M5, see below).
 
 ### Scheduler
 
-Started by `serve` when DB and master key are configured. Every minute (+ jitter) it queries enabled accounts whose `last_sync_at + coalesce(sync_interval, ARCHIVER_SYNC_INTERVAL)` has passed and runs up to `ARCHIVER_SYNC_CONCURRENCY` in parallel (max 2 per source server). Shutdown cancels running syncs; their runs are still recorded.
+Started by `serve` when DB and master key are configured. Every minute (+ jitter) it queries enabled accounts that are due (since M5: per-account slot and failure backoff, see `store.NextDue`) and runs up to `ARCHIVER_SYNC_CONCURRENCY` in parallel (max 2 per source server). Shutdown cancels running syncs; their runs are still recorded.
 
 Full reconciliation: some servers (e.g. Stalwart) answer an unknown or reset sync token with an empty 207 instead of 403/409, so incremental syncs could miss deletions forever. Therefore every collection is fully listed (ETag listing, deletions derived from the diff) when `collections.last_full_sync_at` is empty or older than `ARCHIVER_FULL_RESYNC_INTERVAL` (default 24h, `0` disables), regardless of token/ctag equality. `last_full_sync_at` is only set when that pass completed (same rule as the sync token; a safety-guard block or fetch failure retries next run).
 
@@ -224,7 +224,7 @@ For a point in time `T` (default: the snapshot's transaction start):
 - deleted items are left out, or written to `deleted/` with "include deleted";
 - a deletion followed by re-creation under the same href is exact: before, during and after the deletion interval the item is present, absent, present (each time in the version current then).
 
-Known limits: deletions from before migration 0003 are known only as their latest (open) interval, because M1/M2 did not record earlier delete/re-create cycles. Collections keep only their latest deletion mark (`collections.deleted_at`), so a collection that was deleted and reappeared is treated as never deleted. Times are archive times (when a sync saw the change), not server modification times.
+Known limits: deletions from before migration 0003 are known only as their latest (open) interval, because M1/M2 did not record earlier delete/re-create cycles. Since M5 collections have a deletion history too (`collection_deletions`, backfilled from the latest mark). Times are archive times (when a sync saw the change), not server modification times.
 
 ## Implemented in M4
 
@@ -255,6 +255,42 @@ Admin only, every step a plain form (POST + CSRF, PRG), htmx only for "Test API"
 
 The server page also offers "Discover new accounts" (wizard from step 2 with the "not yet archived" filter) and "Check for removed accounts" (archived accounts missing or inactive remotely, with a per-account "Disable sync"; nothing is deleted).
 
+## Implemented in M5
+
+Packages: `internal/notify` (senders + dispatcher), `internal/metrics` (text exposition), `internal/jobs` (daily jobs), `internal/store/{ops,notify,retention,audit,metrics}.go`, `internal/web/{h_ops,h_notify,h_metrics}.go`. Operator guide: [operations.md](operations.md).
+
+### Schema (migration `0005_ops.sql`)
+
+| Object | Purpose |
+|---|---|
+| `archive_accounts` | + `consecutive_failures` (backoff, notifications), `retention_days` (NULL = global default), `retention_cutoff` (earliest reconstructible point), `retention_run_at` |
+| `collection_deletions` | deletion intervals of collections like `item_deletions`; backfilled from `collections.deleted_at`; written by `MarkCollectionsDeleted`, closed by `UpsertCollection` |
+| `collections.guard_kept` | hrefs an admin chose to keep despite their absence ("keep"); a collection's own href = keep the vanished collection |
+| `deletion_guards` | per collection: withheld deletions of the latest sync (scope `items`/`collection`, reason, counts, up to 5000 hrefs), `override='apply'` = one-shot approval |
+| `notification_channels` | kind `smtp`/`gotify`/`ntfy`/`webhook`, non-secret `config` jsonb, secrets as one encrypted JSON object (AAD `notification_channels:<id>:secrets`, part of `rotate-key`), events, minimum severity |
+| `notification_events`, `notification_deliveries` | event (kind, severity, non-secret params) and one delivery per matching channel: queue (pending + `next_attempt_at`) and log (sent/failed, attempts, last error) in one table |
+| `notification_conditions` | open conditions for dedup (`sync_failed:acc:7`, `guard:col:3:acc:7`, `removed:acc:7`, `lockout:user:2` with expiry) |
+| indexes on `audit_log (action, id)` and `(target_type, target_id, id)` | audit log filters |
+
+### Scheduling
+
+`store.NextDue` is a pure function: never synced → now; after `f` failures → last + min(interval·2^(f−1), max(24 h, interval)); otherwise the first slot `k·interval + offset(id)` (FNV hash of the id) at least half an interval after the last sync. `DueAccounts` evaluates it in Go over the enabled accounts (cheap for thousands), the UI uses the same function for "next sync / next attempt".
+
+### Guard overrides
+
+The syncer records withheld deletions per collection instead of only an error text; an approved guard makes the next sync skip `GuardDeletions` for that collection once (`ConsumeGuardOverride`, audited with the approving admin). Kept hrefs are filtered out before the guard is evaluated, so the collection's sync state advances again; hrefs listed again drop out of the kept set.
+
+### Notifications
+
+Producers call `store.Emit` (or `EmitTx` inside their transaction: admin creation, key rotation), so CLI commands notify without a running dispatcher in the same process. Dedup: `Open` inserts a condition and drops the event if it is already open; `Resolve` deletes it and sends only if it existed ("recovered" once). `serve` runs `notify.Dispatcher`: every 5 s it leases due deliveries (`FOR UPDATE SKIP LOCKED`, 5 min lease), renders title/body from the catalog (`notify.title.<kind>` with `{param}` placeholders) in the `notify_language` setting and sends; failures retry after 30 s, 2 min, 8 min, 32 min, then fail. Senders: `net/smtp` with own PLAIN auth (refuses cleartext unless TLS mode `none`), RFC 2047 subject and quoted-printable body; HTTP senders with the outbound rules from operations.md; webhook HMAC over `timestamp.body`.
+
+### Metrics, retention, purge, audit
+
+- `/metrics`: process counters in `internal/metrics` (no client library: ~150 lines, no dependency tree); DB gauges per account with one aggregate query, cached 30 s. Config refuses `ARCHIVER_METRICS=on` on the main listener without a token.
+- Retention and purge take the per-account sync advisory lock (`store.SyncLockNamespace`), so they never race a sync. Version pruning deletes a non-current version only if a newer one was fetched at or before the cutoff — that keeps `Snapshot.Items` exact for every T ≥ cutoff. Deletes run in batches of 1000.
+- Audit log: keyset paging on `id`, filter SQL assembled from constant fragments with bind parameters, CSV streamed with `encoding/csv` plus formula escaping.
+- Daily jobs (`internal/jobs`, 3–5 min after start, then every 24 h): retention, audit retention, provider check of servers with an API key.
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer and management API; Mailcow API mocked.
@@ -266,6 +302,8 @@ M2: unit tests for Argon2id (incl. rehash), TOTP (RFC 6238 vectors, skew, replay
 M3: unit tests for prefix-query building (operator injection), parameterized SQL assembly, snippet escaping and `<mark>` balancing, `Content-Disposition`, file name sanitizing (traversal, Unicode, RTL override, device names, length, collisions) and combined iCalendar merging (one `VCALENDAR`, `VTIMEZONE` dedup, LF input). Integration tests: search semantics (accent folding, prefix, phrase, OR, exclusion, all versions, deleted, kind, date range, trigram substring/typo), RBAC including manipulated account/collection filters and the all-versions scope, count cap and paging, statement timeout; point-in-time export across modification, deletion and re-creation with manifest hash verification; streaming memory bound; deletion history over real syncs; HTTP RBAC/IDOR, CSRF rejection, 429 concurrency limit and audit entries for exports.
 
 M4: unit tests for Mailcow parsing (2000 mailboxes, error-as-200, `{}`, tolerant flags, HTML responses), error mapping (wrong key, read-only key, IP allow list, 404, network), size limit, redirect rules (other origin, https → http downgrade, key not leaked), TLS (unknown CA, custom CA PEM, skip-verify) and Stalwart paging/errors against a fake JMAP server. Integration tests: migration upgrade from the v0.4.0 schema with existing data, server credentials incl. AAD binding and rotation, wizard state (session binding, expiry, logout); importer (ok/failed/skipped/exists, disable failed, service-account login + sync) against `davtest`; the web wizard with the Mailcow mock (paging, filters, idempotent re-import, removed-accounts check, expiry, foreign session, CSRF, no secrets in any response, log or audit detail) and against the real Stalwart (least-privilege API key, 60 accounts in pages of 25, service account with only `authenticate` + `impersonate`, wizard → sync of each user's calendar); the RBAC matrix covers every new admin route.
+
+M5: unit tests for jitter/backoff, metrics exposition (parsed), notification texts in en/de for every event, Gotify/ntfy/webhook against `httptest` (HMAC verification, cross-origin redirect refused, no secrets or URL queries in errors), SMTP against an in-test server with STARTTLS/implicit TLS/plain (downgrade refused), CSV escaping, metrics token and config. Integration: guard apply/keep/vanished collections, failure → recovered dedup with backoff, retention with point-in-time snapshots inside the window, purge (lock, confirmation, audit without content), upgrade from v0.5.0 data (collection history backfill), dispatcher retries and delivery log without secrets, and HTTP RBAC/CSRF for every new admin route.
 
 ## Milestones
 

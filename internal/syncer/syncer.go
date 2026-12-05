@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
@@ -23,8 +25,8 @@ import (
 // ErrBusy means another sync of the same account holds the lock.
 var ErrBusy = errors.New("a sync for this account is already running")
 
-// advisory lock namespace for per-account sync locks ("sync").
-const lockNamespace = 0x73796e63
+// advisory lock namespace for per-account sync locks (shared with retention and purge).
+const lockNamespace = store.SyncLockNamespace
 
 // Options tunes the syncer. Zero values get defaults.
 type Options struct {
@@ -151,7 +153,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string)
 	switch {
 	case fatal != nil:
 		sum.Status = "failed"
-		sum.Errors = append([]string{fatal.Error()}, sum.Errors...)
+		sum.Errors = append([]string{tagged(fatal)}, sum.Errors...)
 	case len(sum.Errors) > 0:
 		sum.Status = "partial"
 	default:
@@ -161,9 +163,13 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string)
 	errText := strings.Join(sum.Errors, "; ")
 	// Record the outcome even if ctx was canceled (shutdown, timeout).
 	bg := context.WithoutCancel(ctx)
-	if err := s.st.FinishRun(bg, runID, accountID, sum.Status, sum.RunCounts, errText); err != nil {
+	failures, err := s.st.FinishRun(bg, runID, accountID, sum.Status, sum.RunCounts, errText)
+	if err != nil {
 		return sum, err
 	}
+	metrics.SyncRuns.Inc(sum.Status)
+	metrics.SyncDuration.Observe(sum.Duration.Seconds())
+	s.notifyRun(bg, log, acc, sum.Status, failures, errText)
 	if err := store.Audit(bg, s.st.Pool, actor, "sync.run", "account", fmt.Sprint(accountID), map[string]any{
 		"run_id": runID, "status": sum.Status, "new": sum.New, "changed": sum.Changed,
 		"deleted": sum.Deleted, "unchanged": sum.Unchanged,
@@ -241,22 +247,55 @@ func (s *Syncer) run(ctx context.Context, log *slog.Logger, acc store.Account, s
 
 	// Collections gone from the server. Guard: if every collection of a kind
 	// vanished at once, assume a server/discovery problem, not a deletion.
-	gone := map[string][]int64{}
-	for _, c := range stored {
+	gone := map[string][]*store.StoredCollection{}
+	for i := range stored {
+		c := &stored[i]
 		if !c.Deleted && !remoteHrefs[c.Href] {
-			gone[c.Kind] = append(gone[c.Kind], c.ID)
+			gone[c.Kind] = append(gone[c.Kind], c)
 		}
 	}
-	for kind, ids := range gone {
-		if remoteKinds[kind] == 0 {
-			sum.Errors = append(sum.Errors, fmt.Sprintf(
-				"safety guard: all %d %s collections vanished at once; not marking them deleted", len(ids), kind))
-			continue
+	for kind, cols := range gone {
+		var del []int64
+		withheld := 0
+		for _, c := range cols {
+			if remoteKinds[kind] > 0 {
+				del = append(del, c.ID)
+				continue
+			}
+			// Guard: every collection of a kind vanished at once.
+			approved, err := s.approved(ctx, c.ID)
+			switch {
+			case err != nil:
+				return err
+			case slices.Contains(c.Kept, c.Href): // admin chose "keep"
+			case approved:
+				if err := s.st.MarkCollectionsDeleted(ctx, []int64{c.ID}); err != nil {
+					return err
+				}
+				if err := s.st.ConsumeGuardOverride(ctx, c.ID, 0); err != nil {
+					return err
+				}
+				s.resolveGuard(ctx, log, acc.ID, c.ID)
+			default:
+				withheld++
+				msg := fmt.Sprintf(fmtGuardCols, len(cols), kind)
+				s.withhold(ctx, log, acc, c.ID, "collection", msg, 1, 0, nil)
+			}
 		}
-		if err := s.st.MarkCollectionsDeleted(ctx, ids); err != nil {
-			return err
+		if withheld > 0 {
+			sum.Errors = append(sum.Errors, fmt.Sprintf(fmtGuardCols, withheld, kind))
 		}
-		log.Info("collections deleted on server", "kind", kind, "count", len(ids))
+		if len(del) > 0 {
+			if err := s.st.MarkCollectionsDeleted(ctx, del); err != nil {
+				return err
+			}
+			for _, id := range del {
+				if err := s.st.ClearGuard(ctx, id); err != nil {
+					return err
+				}
+			}
+			log.Info("collections deleted on server", "kind", kind, "count", len(del))
+		}
 	}
 
 	sum.CollectionsSeen = len(remote)
@@ -268,11 +307,11 @@ func (s *Syncer) run(ctx context.Context, log *slog.Logger, acc store.Account, s
 		if err != nil {
 			return err
 		}
-		if err := s.syncCollection(ctx, log, client, id, byHref[rc.Href], rc, sum); err != nil {
+		if err := s.syncCollection(ctx, log, client, acc, id, byHref[rc.Href], rc, sum); err != nil {
 			if ctx.Err() != nil {
 				return fmt.Errorf("collection %s: %w", rc.Href, err)
 			}
-			sum.Errors = append(sum.Errors, fmt.Sprintf("collection %s: %v", rc.Href, err))
+			sum.Errors = append(sum.Errors, fmt.Sprintf("collection %s: %s", rc.Href, tagged(err)))
 		}
 	}
 	return nil
@@ -320,21 +359,22 @@ func GuardDeletions(full bool, listed, active, toDelete, pct, minN int) error {
 		return nil
 	}
 	if full && listed == 0 && active > 0 {
-		return fmt.Errorf("safety guard: server listed 0 items but the archive has %d; deletions not applied", active)
+		return fmt.Errorf(fmtGuardEmpty, active)
 	}
 	if toDelete*100 > active*pct && toDelete > minN {
-		return fmt.Errorf("safety guard: %d of %d items would be deleted (more than %d%% and more than %d); deletions not applied",
+		return fmt.Errorf(fmtGuardItems,
 			toDelete, active, pct, minN)
 	}
 	return nil
 }
 
-func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Client, colID int64,
+func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Client, acc store.Account, colID int64,
 	prev *store.StoredCollection, rc dav.Collection, sum *Summary) error {
 	var token, ctag string
 	var lastFull time.Time
+	var kept []string
 	if prev != nil {
-		token, ctag, lastFull = prev.SyncToken, prev.CTag, prev.LastFullSyncAt
+		token, ctag, lastFull, kept = prev.SyncToken, prev.CTag, prev.LastFullSyncAt, prev.Kept
 	}
 	items, err := s.st.ItemStates(ctx, colID)
 	if err != nil {
@@ -346,7 +386,7 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 	var changed []dav.Resource
 	var deleted []string
 	newToken := rc.SyncToken
-	full, listed := false, 0
+	full, listedN := false, 0
 	switch plan {
 	case PlanSkip:
 		log.Debug("collection unchanged")
@@ -368,7 +408,7 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 		if err != nil {
 			return err
 		}
-		full, listed, changed = true, len(list), list
+		full, listedN, changed = true, len(list), list
 		seen := map[string]bool{}
 		for _, r := range list {
 			seen[r.Href] = true
@@ -397,9 +437,28 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 			active++
 		}
 	}
+	// Hrefs kept by an admin ("keep" on a guard) are not deleted; one that is
+	// listed again (or the collection itself, present now) leaves the kept set.
+	keptSet := map[string]bool{}
+	var stillKept []string
+	listed := map[string]bool{}
+	for _, r := range changed {
+		listed[r.Href] = true
+	}
+	for _, h := range kept {
+		if !listed[h] && h != rc.Href {
+			keptSet[h] = true
+			stillKept = append(stillKept, h)
+		}
+	}
+	if len(stillKept) != len(kept) {
+		if err := s.st.SetGuardKept(ctx, colID, stillKept); err != nil {
+			return err
+		}
+	}
 	var del []string
 	for _, h := range deleted {
-		if st, ok := items[h]; ok && !st.Deleted {
+		if st, ok := items[h]; ok && !st.Deleted && !keptSet[h] {
 			del = append(del, h)
 		}
 	}
@@ -440,16 +499,31 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 		}
 	}
 
-	if err := GuardDeletions(full, listed, active, len(del), s.opts.DeleteGuardPercent, s.opts.DeleteGuardMin); err != nil {
+	approved, err := s.approved(ctx, colID)
+	if err != nil {
+		return err
+	}
+	gerr := GuardDeletions(full, listedN, active, len(del), s.opts.DeleteGuardPercent, s.opts.DeleteGuardMin)
+	if gerr != nil && !approved {
 		complete = false
-		problems = append(problems, err.Error())
-		log.Warn("deletions withheld", "err", err)
+		problems = append(problems, gerr.Error())
+		log.Warn("deletions withheld", "err", gerr)
+		s.withhold(ctx, log, acc, colID, "items", gerr.Error(), len(del), active, del)
 	} else {
 		n, err := s.st.MarkItemsDeleted(ctx, colID, del)
 		if err != nil {
 			return err
 		}
 		sum.Deleted += n
+		if approved { // one-shot admin override used
+			log.Info("withheld deletions applied (admin override)", "count", n)
+			if err := s.st.ConsumeGuardOverride(ctx, colID, n); err != nil {
+				return err
+			}
+		} else if err := s.st.ClearGuard(ctx, colID); err != nil {
+			return err
+		}
+		s.resolveGuard(ctx, log, acc.ID, colID)
 	}
 	if full && len(confirmed) > 0 {
 		if err := s.st.TouchItems(ctx, colID, confirmed); err != nil {
@@ -467,4 +541,63 @@ func (s *Syncer) syncCollection(ctx context.Context, log *slog.Logger, c *dav.Cl
 		return errors.New(strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// approved reports a pending admin override for the collection's guard.
+func (s *Syncer) approved(ctx context.Context, colID int64) (bool, error) {
+	_, ok, err := s.st.GuardOverride(ctx, colID)
+	return ok, err
+}
+
+func guardKey(accountID, colID int64) string {
+	return fmt.Sprintf("guard:col:%d:acc:%d", colID, accountID)
+}
+
+// withhold records withheld deletions and notifies once per open guard.
+func (s *Syncer) withhold(ctx context.Context, log *slog.Logger, acc store.Account, colID int64, scope, reason string, n, active int, hrefs []string) {
+	if err := s.st.RecordGuard(ctx, colID, scope, reason, n, active, hrefs); err != nil {
+		log.Error("recording withheld deletions failed", "err", err)
+	}
+	s.emit(ctx, log, store.Event{Kind: store.EvGuard, Severity: "warning", Open: guardKey(acc.ID, colID),
+		Params: map[string]any{"account_id": acc.ID, "email": acc.Email, "collection_id": colID, "withheld": n, "active": active, "scope": scope}})
+}
+
+func (s *Syncer) resolveGuard(ctx context.Context, log *slog.Logger, accountID, colID int64) {
+	if err := s.st.ResolveCondition(ctx, guardKey(accountID, colID)); err != nil {
+		log.Warn("resolving guard condition failed", "err", err)
+	}
+}
+
+func (s *Syncer) emit(ctx context.Context, log *slog.Logger, ev store.Event) {
+	if _, err := s.st.Emit(ctx, ev); err != nil {
+		log.Error("queueing notification failed", "kind", ev.Kind, "err", err)
+	}
+}
+
+// DefaultFailureThreshold is the number of failed runs in a row before
+// "sync failed" is notified (setting notify_failure_threshold).
+const DefaultFailureThreshold = 2
+
+// notifyRun sends "sync failed" once the threshold of consecutive failures is
+// reached (once per failure streak) and "recovered" once afterwards.
+func (s *Syncer) notifyRun(ctx context.Context, log *slog.Logger, acc store.Account, status string, failures int, errText string) {
+	key := fmt.Sprintf("sync_failed:acc:%d", acc.ID)
+	if status != "failed" {
+		s.emit(ctx, log, store.Event{Kind: store.EvSyncRecovered, Severity: "info", Resolve: key,
+			Params: map[string]any{"account_id": acc.ID, "email": acc.Email, "status": status}})
+		return
+	}
+	threshold, err := s.st.IntSetting(ctx, store.SettingFailureThreshold, DefaultFailureThreshold)
+	if err != nil {
+		log.Warn("reading failure threshold failed", "err", err)
+		threshold = DefaultFailureThreshold
+	}
+	if failures < max(threshold, 1) {
+		return
+	}
+	if len(errText) > 300 {
+		errText = errText[:300] + "…"
+	}
+	s.emit(ctx, log, store.Event{Kind: store.EvSyncFailed, Severity: "error", Open: key,
+		Params: map[string]any{"account_id": acc.ID, "email": acc.Email, "failures": failures, "error": errText}})
 }

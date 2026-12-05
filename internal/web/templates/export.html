@@ -9,6 +9,7 @@
   <label for="at">{{.T "export.at"}}</label>
   <input id="at" name="at" type="datetime-local" step="1" value="{{$d.At}}" aria-describedby="at-hint">
   <p id="at-hint" class="hint">{{.T "export.at_hint" $d.Zone}}</p>
+  {{range $d.Accounts}}{{if .RetentionCutoff}}<p class="notice warn">{{$.T "export.earliest" .Email}} {{$.Time .RetentionCutoff}}</p>{{end}}{{end}}
   <div class="check">
     <input id="include_deleted" name="include_deleted" type="checkbox" value="1"{{if $d.IncludeDeleted}} checked{{end}}>
     <label for="include_deleted">{{.T "export.include_deleted"}}</label>

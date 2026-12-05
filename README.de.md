@@ -8,7 +8,7 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 
 ## Status
 
-**Frühe Entwicklung, Meilenstein M4 (Provider-Import).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI) sowie ein Import-Assistent, der die Konten eines Mailcow- oder Stalwart-Servers über dessen Verwaltungs-API auflistet und viele auf einmal archiviert (Stalwart-Dienstkonto oder App-Passwörter pro Benutzer). Noch nicht: Benachrichtigungen, Metriken, Aufbewahrung (M5), Restore (M6). Noch nicht für Produktivdaten geeignet.
+**Frühe Entwicklung, Meilenstein M5 (Betrieb).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI) sowie ein Import-Assistent, der die Konten eines Mailcow- oder Stalwart-Servers über dessen Verwaltungs-API auflistet und viele auf einmal archiviert (Stalwart-Dienstkonto oder App-Passwörter pro Benutzer). M5 ergänzt Backoff bei Fehlern mit Jitter pro Account, Admin-Freigabe von Löschungen, die der Sicherheitsmechanismus zurückhält, Benachrichtigungen (E-Mail, Gotify, ntfy, signierte JSON-Webhooks), Prometheus-`/metrics`, Aufbewahrungsfristen pro Account mit Vorschau und DSGVO-Löschung, ein Audit-Log mit CSV-Export und eine Zustandsübersicht im Dashboard (siehe [docs/operations.de.md](docs/operations.de.md)). Noch nicht: Restore (M6). Noch nicht für Produktivdaten geeignet.
 
 ## Roadmap
 
@@ -150,6 +150,10 @@ Jede Variable kann auch als `<NAME>_FILE` angegeben werden (Pfad zu einer Datei 
 | `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute Lebensdauer einer Web-Sitzung (≥ 5m) |
 | `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Wird in der Oberfläche angezeigt und als TOTP-Aussteller verwendet |
 | `ARCHIVER_TIMEZONE` | `UTC` | IANA-Zeitzone (z. B. `Europe/Berlin`), in der die Oberfläche Zeitstempel anzeigt; gespeichert wird weiterhin UTC. Ungültige Namen brechen den Start ab |
+| `ARCHIVER_METRICS` | `off` | `on` liefert Prometheus-Metriken unter `/metrics` (siehe [docs/operations.de.md](docs/operations.de.md)) |
+| `ARCHIVER_METRICS_TOKEN` | – | Bearer-Token für `/metrics` (Geheimnis, ≥ 16 Zeichen). Pflicht bei `ARCHIVER_METRICS=on`, außer `ARCHIVER_METRICS_ADDR` ist gesetzt |
+| `ARCHIVER_METRICS_ADDR` | – | Eigene Listen-Adresse nur für `/metrics`, z. B. `127.0.0.1:9090` (ein gesetztes Token gilt trotzdem) |
+| `ARCHIVER_METRICS_ACCOUNT_LABELS` | `id` | `id` (nur Account-ID als Label) oder `email` (zusätzlich die Account-Adresse) |
 
 Die Web-Oberfläche braucht `ARCHIVER_DATABASE_URL` und `ARCHIVER_MASTER_KEY`; ohne beide wird nur eine „Nicht konfiguriert“-Seite ausgeliefert.
 

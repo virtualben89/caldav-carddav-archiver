@@ -51,6 +51,18 @@
 </section>
 </div>
 
+<section aria-labelledby="sec-h">
+  <h2 id="sec-h">{{.T "profile.security"}}</h2>
+  {{if .Data.Security}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "profile.security"}}"><table>
+    <thead><tr><th scope="col">{{.T "audit.time"}}</th><th scope="col">{{.T "audit.action"}}</th><th scope="col">IP</th></tr></thead>
+    <tbody>
+    {{range .Data.Security}}<tr><td>{{$.Time .TS}}</td><td>{{$.ActionLabel .Action}}</td><td>{{or ($.DetailIP .Details) $.Dash}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="empty">{{.T "profile.security_none"}}</p>{{end}}
+</section>
+
 <section aria-labelledby="sess-h">
   <h2 id="sess-h">{{.T "profile.sessions"}}</h2>
   <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "profile.sessions"}}"><table>

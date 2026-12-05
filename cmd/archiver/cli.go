@@ -22,6 +22,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/db"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/export"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/syncer"
@@ -256,13 +257,15 @@ func validatePEM(b []byte) (string, error) {
 // --- account ---
 
 func cmdAccount(ctx context.Context, args []string) error {
-	name, args, err := sub(args, "add, list, enable, disable, test")
+	name, args, err := sub(args, "add, list, enable, disable, test, purge")
 	if err != nil {
 		return err
 	}
 	switch name {
 	case "add":
 		return accountAdd(ctx, args)
+	case "purge":
+		return accountPurge(ctx, args)
 	case "list":
 		fs := newFlags("account list", "List archived accounts.")
 		if err := fs.Parse(args); err != nil {
@@ -414,6 +417,39 @@ func accountAdd(ctx context.Context, args []string) error {
 	return nil
 }
 
+func accountPurge(ctx context.Context, args []string) error {
+	fs := newFlags("account purge --id N --confirm EMAIL [--delete-account]",
+		"Permanently delete an account's archive (collections, items, versions, deletion history,\n"+
+			"sync runs). Cannot be undone. Without --delete-account the account stays (disabled).")
+	id := fs.Int64("id", 0, "account ID (required)")
+	confirm := fs.String("confirm", "", "the account's e-mail address, as confirmation (required)")
+	delAcc := fs.Bool("delete-account", false, "also delete the account itself and its user assignments")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id <= 0 || *confirm == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("--id and --confirm are required")
+	}
+	a, err := setupDB(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	res, err := a.st.PurgeAccount(ctx, actorCLI, *id, *confirm, *delAcc)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("account %d purged: %d collections, %d items, %d versions, %d sync runs deleted\n",
+		*id, res.Collections, res.Items, res.Versions, res.Runs)
+	if res.AccountDeleted {
+		fmt.Println("the account was deleted")
+	} else {
+		fmt.Println("the account was disabled; enable it to archive again")
+	}
+	return nil
+}
+
 // readSecret reads the first line of path or stdin (max 4 KiB).
 func readSecret(path, prompt string) (string, error) {
 	r := io.Reader(os.Stdin)
@@ -544,6 +580,7 @@ func cmdExport(ctx context.Context, args []string) error {
 		}
 		w = f
 	}
+	metrics.Exports.Inc()
 	res, err := export.Write(ctx, a.st, store.Viewer{Admin: true}, w, export.Options{AccountID: *accountID, CollectionID: *collectionID,
 		At: at, IncludeDeleted: *includeDeleted, Instance: a.cfg.InstanceName, AppVersion: version})
 	if f != nil {

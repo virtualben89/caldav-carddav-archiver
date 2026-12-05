@@ -80,8 +80,84 @@
 </section>
 </div>
 
+{{if $a.Guards}}<p class="notice warn">{{.TN "guards.account_notice" $a.Guards}} <a href="/admin/guards">{{.T "guards.review"}}</a></p>{{end}}
+
+<div class="grid2">
+<section class="card" aria-labelledby="auth-h">
+  <h2 id="auth-h">{{.T "acc.auth_title"}}</h2>
+  <p class="muted">{{.T "acc.auth_current"}}: <strong>{{if $a.ServerCred}}{{.T "acc.auth_server"}}{{else}}{{.T (printf "mode.%s" $a.AuthMode)}}{{end}}</strong></p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/auth" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <fieldset class="choices">
+      <legend class="visually-hidden">{{.T "acc.auth_mode"}}</legend>
+      <div class="check"><input id="am-svc" name="auth_mode" type="radio" value="service_account"{{if $a.ServerCred}} checked{{end}}{{if not .Data.CanService}} disabled{{end}}>
+        <label for="am-svc">{{.T "acc.auth_server"}}</label></div>
+      <div class="check"><input id="am-app" name="auth_mode" type="radio" value="app_password"{{if not $a.ServerCred}} checked{{end}}>
+        <label for="am-app">{{.T "mode.app_password"}}</label></div>
+    </fieldset>
+    {{if not .Data.CanService}}<p class="hint">{{.T "acc.no_service"}}</p>{{end}}
+    <label for="auth-user">{{.T "acc.username"}}</label>
+    <input id="auth-user" name="username" maxlength="254" value="{{$a.Username}}" autocomplete="off" required>
+    <label for="auth-secret">{{.T "acc.secret_new"}}</label>
+    <input id="auth-secret" name="secret" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="auth-hint">
+    <p id="auth-hint" class="hint">{{.T "acc.auth_hint"}}</p>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="ret-h">
+  <h2 id="ret-h">{{.T "retention.title"}}</h2>
+  <p class="muted">{{.T "retention.intro"}}</p>
+  <dl class="facts">
+    <div><dt>{{.T "retention.effective"}}</dt><dd>{{if $a.RetentionDays}}{{.TN "retention.days" $a.RetentionDays}}{{else if .Data.DefaultRetention}}{{.TN "retention.days" .Data.DefaultRetention}} ({{.T "retention.default"}}){{else}}{{.T "retention.unlimited"}}{{end}}</dd></div>
+    <div><dt>{{.T "retention.earliest"}}</dt><dd>{{.Time $a.RetentionCutoff}}</dd></div>
+  </dl>
+  {{with .Data.Preview}}
+  <div class="notice warn" role="status">
+    <p><strong>{{$.TN "retention.preview_title" $.Data.PreviewDays}}</strong></p>
+    <ul>
+      <li>{{$.TN "retention.preview_versions" .Versions}}</li>
+      <li>{{$.TN "retention.preview_items" .Items}}</li>
+      <li>{{$.TN "retention.preview_item_versions" .ItemVers}}</li>
+    </ul>
+    <p>{{$.T "retention.preview_note"}}</p>
+    <form method="post" action="/admin/accounts/{{$a.ID}}/retention" class="inline">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <input type="hidden" name="days" value="{{if $.Data.PreviewInput}}{{$.Data.PreviewInput}}{{end}}">
+      <input type="hidden" name="confirm" value="1">
+      <button class="btn danger" type="submit">{{$.T "retention.confirm"}}</button>
+    </form>
+    <a href="/admin/accounts/{{$a.ID}}">{{$.T "form.cancel"}}</a>
+  </div>
+  {{end}}
+  <form method="post" action="/admin/accounts/{{$a.ID}}/retention" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="days">{{.T "retention.days_label"}}</label>
+    <input id="days" name="days" type="number" min="1" max="36500" value="{{if $a.RetentionDays}}{{$a.RetentionDays}}{{end}}" aria-describedby="days-hint">
+    <p id="days-hint" class="hint">{{.T "retention.days_hint"}}</p>
+    <div><button class="btn" type="submit">{{.T "retention.save"}}</button></div>
+  </form>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/retention/run" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn small" type="submit">{{.T "retention.run_now"}}</button>
+  </form>
+</section>
+</div>
+
 <section aria-labelledby="runs-h">
   <h2 id="runs-h">{{.T "dash.runs"}}</h2>
   {{template "runs" .}}
+</section>
+
+<section class="card danger-zone" aria-labelledby="purge-h">
+  <h2 id="purge-h">{{.T "purge.title"}}</h2>
+  <p>{{.T "purge.intro"}}</p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/purge" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="purge-confirm">{{.T "purge.confirm_label" $a.Email}}</label>
+    <input id="purge-confirm" name="confirm" type="text" autocomplete="off" required maxlength="254">
+    <div class="check"><input id="purge-del" name="delete_account" type="checkbox" value="1"><label for="purge-del">{{.T "purge.delete_account"}}</label></div>
+    <div><button class="btn danger" type="submit">{{.T "purge.submit"}}</button></div>
+  </form>
 </section>
 {{end}}

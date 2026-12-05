@@ -48,8 +48,8 @@ func TestMigration0004Upgrade(t *testing.T) {
 	mustExec(t, st, `INSERT INTO item_versions (item_id, version_no, sha256, raw, summary) VALUES (1,1,$1,'BEGIN:VCALENDAR','Kickoff')`, sum[:])
 	mustExec(t, st, `UPDATE items SET current_version_id=1`)
 
-	applied, err := db.Migrate(ctx, pool)
-	if err != nil || len(applied) != 1 || applied[0] != "0004_providers.sql" {
+	applied, err := db.Migrate(ctx, pool) // 0004 and later (the store code needs the current schema)
+	if err != nil || len(applied) < 1 || applied[0] != "0004_providers.sql" {
 		t.Fatalf("migrate: %v %v", applied, err)
 	}
 	for id, want := range map[int64]string{1: "app-pw", 2: "svc-pw"} {

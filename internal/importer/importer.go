@@ -125,7 +125,7 @@ func Run(ctx context.Context, st *store.Store, box *secrets.Box, client ClientFu
 		sem <- struct{}{}
 		go func(r *Result) {
 			defer func() { <-sem; wg.Done() }()
-			test(ctx, st, client, req, r)
+			test(ctx, st, client, req.Server, req.TestTimeout, r)
 		}(&res[i])
 	}
 	wg.Wait()
@@ -154,13 +154,13 @@ func Run(ctx context.Context, st *store.Store, box *secrets.Box, client ClientFu
 	return res, err
 }
 
-func test(ctx context.Context, st *store.Store, client ClientFunc, req Request, r *Result) {
+func test(ctx context.Context, st *store.Store, client ClientFunc, srv store.Server, timeout time.Duration, r *Result) {
 	acc, err := st.GetAccount(ctx, r.AccountID)
 	var cols []dav.Collection
 	if err == nil {
 		var c *dav.Client
-		if c, err = client(acc, req.Server); err == nil {
-			tctx, cancel := context.WithTimeout(ctx, req.TestTimeout)
+		if c, err = client(acc, srv); err == nil {
+			tctx, cancel := context.WithTimeout(ctx, timeout)
 			cols, err = c.Discover(tctx, acc.PrincipalURL)
 			cancel()
 		}
@@ -177,6 +177,53 @@ func test(ctx context.Context, st *store.Store, client ClientFunc, req Request, 
 			r.AddressBooks++
 		}
 	}
+}
+
+// Retest runs the DAV test again for existing accounts (e.g. all failed
+// ones after fixing a password) with bounded concurrency. With enable, a
+// disabled account that passes is enabled. The run is audited.
+func Retest(ctx context.Context, st *store.Store, client ClientFunc, ids []int64, enable bool, actor string, concurrency int) ([]Result, error) {
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	res := make([]Result, len(ids))
+	servers := map[int64]store.Server{}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		acc, err := st.GetAccount(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		srv, ok := servers[acc.ServerID]
+		if !ok {
+			if srv, err = st.GetServer(ctx, acc.ServerID); err != nil {
+				return nil, err
+			}
+			servers[acc.ServerID] = srv
+		}
+		res[i] = Result{Email: acc.Email, AccountID: id, Enabled: acc.Enabled}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(r *Result) {
+			defer func() { <-sem; wg.Done() }()
+			test(ctx, st, client, srv, 30*time.Second, r)
+		}(&res[i])
+	}
+	wg.Wait()
+	counts := map[string]int{}
+	for i := range res {
+		r := &res[i]
+		counts[r.Status]++
+		if r.Status == StatusOK && enable && !r.Enabled {
+			if err := st.SetAccountEnabled(ctx, actor, r.AccountID, true); err != nil {
+				return res, err
+			}
+			r.Enabled = true
+		}
+	}
+	return res, store.Audit(ctx, st.Pool, actor, "account.retest", "", "", map[string]any{
+		"accounts": ids, "ok": counts[StatusOK], "failed": counts[StatusFailed], "enable": enable})
 }
 
 // Classify maps a DAV error to a category (also an i18n key suffix).

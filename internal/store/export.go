@@ -80,13 +80,13 @@ type ExportItem struct {
 
 // Items streams a collection's items as of At to fn (ordered by item id).
 // An item exists at At if it has a version fetched at or before At; it is
-// deleted at At if a deletion interval [deleted_at, restored_at) contains At,
-// or its collection was marked deleted by then (collections only keep the
-// latest deletion mark). Deleted items are skipped unless includeDeleted.
+// deleted at At if a deletion interval [deleted_at, restored_at) of the item
+// or of its collection contains At. Deleted items are skipped unless includeDeleted.
 func (sn *Snapshot) Items(ctx context.Context, collectionID int64, includeDeleted bool, fn func(ExportItem) error) error {
 	rows, err := sn.tx.Query(ctx, `SELECT * FROM (
 		SELECT i.id, i.href, i.uid, i.kind, v.version_no, v.sha256, v.fetched_at, v.raw,
-			(c.deleted_at IS NOT NULL AND c.deleted_at <= $4) OR EXISTS (SELECT 1 FROM item_deletions d
+			EXISTS (SELECT 1 FROM collection_deletions cd
+				WHERE cd.collection_id = c.id AND cd.deleted_at <= $4 AND (cd.restored_at IS NULL OR cd.restored_at > $4)) OR EXISTS (SELECT 1 FROM item_deletions d
 				WHERE d.item_id = i.id AND d.deleted_at <= $4 AND (d.restored_at IS NULL OR d.restored_at > $4)) AS deleted
 		FROM items i JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
 		JOIN LATERAL (SELECT x.version_no, x.sha256, x.fetched_at, x.raw FROM item_versions x

@@ -12,9 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/virtualben89/caldav-carddav-archiver/internal/i18n"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/jobs"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/notify"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/web"
 )
@@ -31,8 +35,8 @@ commands:
                               manage source DAV servers and provider credentials
   provider list-accounts|import
                               list a Mailcow/Stalwart server's accounts and import them
-  account add|list|enable|disable|test
-                              manage archived accounts
+  account add|list|enable|disable|test|purge
+                              manage archived accounts (purge: delete an account's archive)
   sync --account ID | --all   sync now and print a summary
   export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-
                               write an account or collection as ZIP
@@ -119,6 +123,10 @@ func serve(ctx context.Context) error {
 		Location:       a.cfg.Location,
 
 		ExportConcurrency: a.cfg.ExportConcurrency,
+
+		Metrics:              a.cfg.Metrics && a.cfg.MetricsAddr == "",
+		MetricsToken:         a.cfg.MetricsToken,
+		MetricsAccountLabels: a.cfg.MetricsAccountLabels,
 	}
 	if a.st != nil {
 		opts.Ready = func(ctx context.Context) error { return a.st.Pool.Ping(ctx) }
@@ -145,16 +153,50 @@ func serve(ctx context.Context) error {
 			},
 		}
 		opts.Store, opts.Box, opts.Syncer, opts.Scheduler = a.st, a.box, sy, sched
-		go func() { sched.Run(ctx); close(done) }()
+		cat, err := i18n.Load()
+		if err != nil {
+			return err
+		}
+		disp := &notify.Dispatcher{Store: a.st, Box: a.box, Catalog: cat, Instance: a.cfg.InstanceName, BaseURL: a.cfg.BaseURL, Logger: a.log}
+		jb := &jobs.Jobs{Store: a.st, Box: a.box, Logger: a.log, UserAgent: "caldav-carddav-archiver/" + version}
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() { defer wg.Done(); sched.Run(ctx) }()
+		go func() { defer wg.Done(); disp.Run(ctx) }()
+		go func() { defer wg.Done(); jb.Run(ctx) }()
+		go func() { wg.Wait(); close(done) }()
 		a.log.Info("scheduler started", "interval", a.cfg.SyncInterval.String(), "concurrency", a.cfg.SyncConcurrency)
 	}
 	srv, err := web.New(opts)
 	if err != nil {
 		return err
 	}
+	if a.cfg.Metrics && a.cfg.MetricsAddr != "" {
+		if a.st == nil {
+			return errors.New("ARCHIVER_METRICS needs ARCHIVER_DATABASE_URL")
+		}
+		go serveMetrics(ctx, a, srv.MetricsHandler())
+	}
 	err = srv.Run(ctx)
 	<-done
 	return err
+}
+
+// serveMetrics runs the separate metrics listener (ARCHIVER_METRICS_ADDR).
+func serveMetrics(ctx context.Context, a *app, h http.Handler) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", h)
+	ms := &http.Server{Addr: a.cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = ms.Shutdown(sctx)
+	}()
+	a.log.Info("metrics listening", "addr", a.cfg.MetricsAddr)
+	if err := ms.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		a.log.Error("metrics listener failed", "err", err)
+	}
 }
 
 func cmdMigrate(ctx context.Context, args []string) error {

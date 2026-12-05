@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/export"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
@@ -100,6 +101,7 @@ func (s *Server) exportZip(w http.ResponseWriter, r *http.Request, a *Auth) {
 	// Large exports outlive the server's 60 s write timeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Hour))
 
+	metrics.Exports.Inc()
 	res, err := export.Write(r.Context(), s.st, v, w, export.Options{AccountID: acc.ID, CollectionID: colID, At: at,
 		IncludeDeleted: d.IncludeDeleted, Instance: s.opts.InstanceName, AppVersion: s.opts.Version})
 	details := map[string]any{"account_id": acc.ID, "collection_id": colID, "include_deleted": d.IncludeDeleted,

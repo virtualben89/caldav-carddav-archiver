@@ -149,7 +149,7 @@ func (s *Server) adminAccounts(w http.ResponseWriter, r *http.Request, _ *Auth) 
 		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "admin_accounts", s.page(r, "nav.accounts", accs))
+	s.render(w, r, http.StatusOK, "admin_accounts", s.page(r, "nav.accounts", adminAccountsData{Accounts: accs}))
 }
 
 type accountForm struct {
@@ -258,11 +258,13 @@ type syncStatus struct {
 	LastSyncAt *time.Time
 	LastStatus string
 	LastError  string
+	Failures   int
+	Account    store.AccountView // for the next scheduled sync
 }
 
 func (s *Server) syncStatus(ctx context.Context, acc store.AccountView) (syncStatus, error) {
 	st := syncStatus{AccountID: acc.ID, Enabled: acc.Enabled, Available: s.opts.Scheduler != nil,
-		LastSyncAt: acc.LastSyncAt, LastStatus: acc.LastStatus, LastError: acc.LastError}
+		LastSyncAt: acc.LastSyncAt, LastStatus: acc.LastStatus, LastError: acc.LastError, Failures: acc.Failures, Account: acc}
 	if st.Available && s.opts.Scheduler.Active(acc.ID) {
 		st.Active = true
 		return st, nil
@@ -287,6 +289,12 @@ type accountPageData struct {
 	Tested   bool
 	Test     []dav.Collection
 	TestErr  string
+
+	CanService       bool // server has a service account (auth mode switch)
+	DefaultRetention int  // global default retention days (0 = unlimited)
+	Preview          *store.RetentionCounts
+	PreviewDays      int // effective days of the preview
+	PreviewInput     int // submitted value (0 = default)
 }
 
 func (s *Server) adminAccount(w http.ResponseWriter, r *http.Request, _ *Auth) {
@@ -319,6 +327,13 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 			}
 			if d.Assigned, err = s.st.AccountUserIDs(ctx, id); err == nil {
 				d.Runs, err = s.st.RecentRuns(ctx, adminView, id, 10)
+			}
+			if err == nil {
+				var sv store.Server
+				if sv, err = s.st.GetServer(ctx, acc.ServerID); err == nil {
+					d.CanService = sv.HasServiceAccount()
+					d.DefaultRetention, err = s.st.IntSetting(ctx, store.SettingRetentionDays, 0)
+				}
 			}
 		}
 	}
@@ -674,28 +689,51 @@ func (s *Server) adminUserAccess(w http.ResponseWriter, r *http.Request, a *Auth
 // --- settings ---
 
 type settingsData struct {
-	Require2FA   bool
-	SyncInterval time.Duration
-	Instance     string
-	IdleTimeout  time.Duration
-	MaxAge       time.Duration
-	Scheduler    bool
+	RetentionDays  int // global default, 0 = unlimited
+	AuditRetention int // 0 = unlimited
+	Require2FA     bool
+	SyncInterval   time.Duration
+	Instance       string
+	IdleTimeout    time.Duration
+	MaxAge         time.Duration
+	Scheduler      bool
 }
 
 func (s *Server) adminSettings(w http.ResponseWriter, r *http.Request, _ *Auth) {
-	req, err := s.st.BoolSetting(r.Context(), store.SettingRequire2FA)
+	ctx := r.Context()
+	req, err := s.st.BoolSetting(ctx, store.SettingRequire2FA)
+	var ret, aud int
+	if err == nil {
+		if ret, err = s.st.IntSetting(ctx, store.SettingRetentionDays, 0); err == nil {
+			aud, err = s.st.IntSetting(ctx, store.SettingAuditRetention, 0)
+		}
+	}
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "admin_settings", s.page(r, "nav.settings", settingsData{
-		Require2FA: req, SyncInterval: s.opts.SyncInterval, Instance: s.opts.InstanceName,
+		RetentionDays: ret, AuditRetention: aud, Require2FA: req, SyncInterval: s.opts.SyncInterval, Instance: s.opts.InstanceName,
 		IdleTimeout: s.opts.IdleTimeout, MaxAge: s.opts.MaxAge, Scheduler: s.opts.Scheduler != nil,
 	}))
 }
 
 func (s *Server) adminSettingsSave(w http.ResponseWriter, r *http.Request, a *Auth) {
-	if err := s.st.SetBoolSetting(r.Context(), a.User.Actor(), store.SettingRequire2FA, r.PostFormValue("require_2fa") == "1"); err != nil {
+	ret, ok1 := parseDays(r.PostFormValue("retention_days"))
+	aud, ok2 := parseDays(r.PostFormValue("audit_retention_days"))
+	if !ok1 || !ok2 {
+		redirect(w, r, "/admin/settings?err=flash.bad_days")
+		return
+	}
+	days := func(n int) any {
+		if n == 0 {
+			return nil // unlimited: setting removed
+		}
+		return n
+	}
+	if err := s.st.SetSettings(r.Context(), a.User.Actor(), map[string]any{
+		store.SettingRequire2FA:    r.PostFormValue("require_2fa") == "1",
+		store.SettingRetentionDays: days(ret), store.SettingAuditRetention: days(aud)}); err != nil {
 		s.serverError(w, r, err)
 		return
 	}

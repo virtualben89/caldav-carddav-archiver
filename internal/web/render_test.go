@@ -26,8 +26,33 @@ func samplePages(t *testing.T) map[string]any {
 	acc := store.AccountView{ID: 1, ServerID: 1, ServerName: "mail", Email: "alice@example.com", DisplayName: "Alice",
 		AuthMode: "app_password", Username: "alice@example.com", SyncInterval: 30 * time.Minute, Enabled: true,
 		LastSyncAt: &now, LastStatus: "partial", LastError: "collection x: 500", Collections: 2, Items: 10, Versions: 12, Deleted: 1}
+	acc.Failures, acc.RetentionDays, acc.RetentionCutoff, acc.Guards = 3, 30, &now, 2
 	acc2 := acc
-	acc2.ID, acc2.Enabled, acc2.LastStatus, acc2.LastSyncAt = 2, false, "", nil
+	acc2.ID, acc2.Enabled, acc2.LastStatus, acc2.LastSyncAt, acc2.Failures, acc2.RetentionDays, acc2.RetentionCutoff, acc2.Guards = 2, false, "", nil, 0, 0, nil, 0
+	acc3 := acc2
+	acc3.ID, acc3.Enabled, acc3.LastSyncAt, acc3.ServerCred = 3, true, &now, true
+	guards := []guardRow{{Guard: store.Guard{CollectionID: 1, AccountID: 1, AccountEmail: "alice@example.com", CollectionName: "Work <b>",
+		Scope: "items", Reason: "safety guard: 40 of 50 items would be deleted (more than 50% and more than 10); deletions not applied", Withheld: 40, Active: 50, DetectedAt: now, UpdatedAt: now},
+		Items: []store.GuardItem{{ID: 1, Href: "/c/1.ics", Kind: "event", Title: "Meeting <b>"}, {ID: 2, Href: "/c/2.vcf", Kind: "contact"}}},
+		{Guard: store.Guard{CollectionID: 2, AccountID: 1, AccountEmail: "a@x", CollectionHref: "/card/", Scope: "collection", Reason: "all vanished",
+			DetectedAt: now, UpdatedAt: now, Override: "apply"}}}
+	chans := []store.Channel{{ID: 1, Name: "Gotify LAN", Kind: "gotify", Enabled: true, MinSeverity: "warning", Events: store.EventKinds,
+		LastStatus: "sent", LastAt: &now}, {ID: 2, Name: "Mail", Kind: "smtp", MinSeverity: "info", LastStatus: "failed", LastAt: &now,
+		LastError: "smtp mail.example:587 auth: 535", Pending: 3}, {ID: 3, Name: "hook", Kind: "webhook", MinSeverity: "error"}}
+	dlog := []store.Delivery{{ID: 1, Status: "sent", Attempts: 1, EventTS: now, FinishedAt: &now, Kind: "sync_failed", Severity: "error"},
+		{ID: 2, Status: "pending", Attempts: 2, EventTS: now, Kind: "test", Severity: "info", LastError: "POST gotify.lan: unexpected status 401"},
+		{ID: 3, Status: "failed", Attempts: 5, EventTS: now, Kind: "guard_triggered", Severity: "warning", LastError: "queue full"}}
+	chanData := func(c store.Channel, cfg store.ChannelConfig) channelFormData {
+		c.Config = cfg
+		d := channelFormData{Channel: c, HasSecrets: true, Kinds: channelKinds, EventKinds: store.EventKinds, Severities: store.Severities,
+			To: "a@x\nb@x", Tags: "warning, cal", Log: dlog}
+		return d
+	}
+	audit := []store.AuditEntry{{ID: 9, TS: now, Actor: "user:1:admin", Action: "account.purge", TargetType: "account", TargetID: "3",
+		Details: []byte(`{"items": 4, "note": "<script>x</script>"}`)}, {ID: 8, TS: now, Actor: "anonymous", Action: "made.up", Details: []byte(`{}`)},
+		{ID: 7, TS: now, Actor: "user:1:admin", Action: "login.success", TargetType: "user", TargetID: "1", Details: []byte(`{"ip": "10.0.0.1"}`)}}
+	health := &healthData{OpsCounts: store.OpsCounts{Guards: 2, PendingDeliveries: 1, FailedChannels: 1}, Failing: []store.AccountView{acc},
+		Next: []nextSync{{acc, now}, {acc3, now}}, Retention: []store.AccountView{acc}}
 	runs := []store.RunView{{Run: store.Run{ID: 1, AccountID: 1, StartedAt: now, FinishedAt: &now, Status: "success",
 		Counts: store.RunCounts{New: 3, Changed: 1}}, AccountEmail: "alice@example.com"},
 		{Run: store.Run{ID: 2, AccountID: 1, StartedAt: now, Status: "failed", Error: "boom"}, AccountEmail: "alice@example.com"}}
@@ -51,18 +76,33 @@ func samplePages(t *testing.T) map[string]any {
 	mcSrv := store.Server{ID: 2, Kind: "mailcow", Name: "mc", BaseURL: "https://mc.example", LastAPIError: "x"}
 	scope := scopeData{Accounts: []store.AccountView{acc, acc2}, Groups: groupCollections(cols), Account: 1, Collection: 2, ForExport: true}
 	return map[string]any{
-		"login":            loginData{Next: "/x", Username: "admin"},
-		"totp":             loginData{Next: "/"},
-		"enroll":           enrollData{QR: qr, Secret: "ABCD EFGH", Forced: true},
-		"recovery_codes":   []string{"aaaa-bbbb-cccc-dddd"},
-		"password":         passwordData{Forced: true},
-		"error":            map[string]string{"Key": "error.404"},
-		"landing":          nil,
-		"dashboard":        dashboardData{Accounts: []store.AccountView{acc, acc2}, Runs: runs, Scheduler: &sched},
-		"archive_accounts": []store.AccountView{acc},
-		"archive_account":  archiveAccountData{Account: acc, Collections: cols},
+		"login":                    loginData{Next: "/x", Username: "admin"},
+		"totp":                     loginData{Next: "/"},
+		"enroll":                   enrollData{QR: qr, Secret: "ABCD EFGH", Forced: true},
+		"recovery_codes":           []string{"aaaa-bbbb-cccc-dddd"},
+		"password":                 passwordData{Forced: true},
+		"error":                    map[string]string{"Key": "error.404"},
+		"landing":                  nil,
+		"dashboard":                dashboardData{Accounts: []store.AccountView{acc, acc2}, Runs: runs, Scheduler: &sched, Health: health},
+		"dashboard#healthy":        dashboardData{Health: &healthData{}},
+		"admin_guards":             guards,
+		"admin_guards#none":        []guardRow{},
+		"admin_notifications":      notifyListData{Channels: chans, Language: "de", Threshold: 2},
+		"admin_notifications#none": notifyListData{Language: "en", Threshold: 1},
+		"admin_channel":            chanData(chans[0], store.ChannelConfig{URL: "https://gotify.lan", Priority: 5}),
+		"admin_channel#smtp": chanData(chans[1], store.ChannelConfig{Host: "mail.example", Port: 587, TLS: "none", Username: "u",
+			From: "a@x", To: []string{"a@x"}}),
+		"admin_channel#webhook": chanData(chans[2], store.ChannelConfig{URL: "https://hook", Auth: "header", HeaderName: "X-Key", Sign: true}),
+		"admin_channel#new": channelFormData{Channel: store.Channel{Kind: "ntfy", Enabled: true, MinSeverity: "warning",
+			Config: store.ChannelConfig{Auth: "basic", Tags: []string{"x"}}}, Kinds: channelKinds, EventKinds: store.EventKinds, Severities: store.Severities},
+		"admin_audit": auditData{Entries: audit, Actions: []string{"account.purge", "login.success", "made.up"},
+			F: auditForm{Actor: "admin", Action: "login.success", From: "2026-12-01"}, NextURL: "/admin/audit?before=7", CSVURL: "/admin/audit.csv?"},
+		"admin_audit#first": auditData{First: true},
+		"archive_accounts":  []store.AccountView{acc},
+		"archive_account":   archiveAccountData{Account: acc, Collections: cols},
 		"archive_collection": archiveCollectionData{Collection: cols[1], Items: items, Kind: "event", Deleted: true, Title: "x",
-			Total: 2, Page: 2, Pages: 3, PrevURL: "/p1", NextURL: "/p3"},
+			Total: 2, Page: 2, Pages: 3, PrevURL: "/p1", NextURL: "/p3",
+			Deletions: []store.CollectionDeletion{{DeletedAt: now, RestoredAt: &now}, {DeletedAt: now}}},
 		"archive_item": archiveItemData{Item: store.ItemView{ItemRow: items[0], AccountID: 1, AccountEmail: "a", CollectionID: 1,
 			CurrentVersionID: 2, FirstSeenAt: now, LastSeenAt: now}, Versions: []store.Version{v2, v1}, Shown: v2,
 			DiffA: &v1, DiffB: &v2, Diff: lineDiff(v1.Raw, v2.Raw)},
@@ -83,7 +123,7 @@ func samplePages(t *testing.T) map[string]any {
 			Caps: provider.Caps("stalwart"), APITest: &apiResult{OK: true, Count: 3}},
 		"admin_server#mailcow": serverFormData{Server: mcSrv, Caps: provider.Caps("mailcow"),
 			APITest: &apiResult{ErrKind: "forbidden", Msg: "Mailcow API: api access denied for ip 10.0.0.1"}, RemovedChecked: true,
-			Removed: []removedRow{{store.ServerAccount{ID: 1, Email: "gone@x", Enabled: true}, "missing"}, {store.ServerAccount{ID: 2, Email: "off@x"}, "inactive"}}},
+			Removed: []removedRow{{ServerAccount: store.ServerAccount{ID: 1, Email: "gone@x", Enabled: true}, Reason: "missing"}, {ServerAccount: store.ServerAccount{ID: 2, Email: "off@x"}, Reason: "inactive"}}},
 		"admin_server#generic":      serverFormData{Server: store.Server{ID: 3, Kind: "generic", Name: "g"}, Caps: provider.Caps("generic")},
 		"admin_server#removed_none": serverFormData{Server: mcSrv, Caps: provider.Caps("mailcow"), APITest: &apiResult{OK: true}, RemovedChecked: true},
 		"import_start": importStartData{ServerID: 1, Result: &apiResult{ErrKind: "unauthorized", Msg: "Mailcow API: authentication failed"},
@@ -107,18 +147,24 @@ func samplePages(t *testing.T) map[string]any {
 			Results: []importer.Result{{Email: "a@x", AccountID: 1, Status: "ok", Enabled: true, Calendars: 2, AddressBooks: 1},
 				{Email: "b@x", AccountID: 2, Status: "failed", ErrKind: "auth", Error: "PROPFIND /: unexpected status 401"},
 				{Email: "c@x", Status: "exists"}, {Email: "d@x", Status: "skipped"}, {Email: "e@x", Status: "error", ErrKind: "other"}}},
-		"admin_accounts":    []store.AccountView{acc, acc2},
-		"admin_account_new": accountNewData{Form: accountForm{AuthMode: "service_account"}, Servers: []store.Server{{ID: 1, Name: "mail"}}},
+		"admin_accounts": adminAccountsData{Accounts: []store.AccountView{acc, acc2, acc3}, Retested: true,
+			Retest: []importer.Result{{Email: "a@x", AccountID: 1, Status: "ok", Enabled: true}, {Email: "b@x", AccountID: 2, Status: "failed", ErrKind: "auth", Error: "401"}}},
+		"admin_accounts#none":  adminAccountsData{Accounts: []store.AccountView{acc}, Retested: true},
+		"admin_accounts#empty": adminAccountsData{},
+		"admin_account_new":    accountNewData{Form: accountForm{AuthMode: "service_account"}, Servers: []store.Server{{ID: 1, Name: "mail"}}},
 		"admin_account": accountPageData{Account: acc, Form: accountForm{Email: acc.Email, AuthMode: "app_password"}, Status: st,
 			Users: users, Assigned: []int64{2}, Runs: runs, Tested: true,
-			Test: []dav.Collection{{Kind: "calendar", Href: "/c/", DisplayName: "Cal"}}},
+			Test: []dav.Collection{{Kind: "calendar", Href: "/c/", DisplayName: "Cal"}}, CanService: true,
+			Preview: &store.RetentionCounts{Versions: 12, Items: 1, ItemVers: 3}, PreviewDays: 30, PreviewInput: 30, DefaultRetention: 365},
+		"admin_account#svc": accountPageData{Account: acc3, Status: syncStatus{AccountID: 3, Enabled: true, Available: true, Account: acc3},
+			DefaultRetention: 90},
 		"admin_account#empty": accountPageData{Account: acc2, Status: syncStatus{AccountID: 2, Active: true}},
 		"admin_users":         users,
 		"admin_user_new":      userFormData{User: store.User{Role: "user"}},
 		"admin_user":          userFormData{User: users[1], Accounts: []store.AccountView{acc}, Assigned: []int64{1}},
-		"admin_settings":      settingsData{Require2FA: true, SyncInterval: time.Hour, Instance: "x", IdleTimeout: 2 * time.Hour, MaxAge: 24 * time.Hour},
+		"admin_settings":      settingsData{RetentionDays: 365, AuditRetention: 730, Require2FA: true, SyncInterval: time.Hour, Instance: "x", IdleTimeout: 2 * time.Hour, MaxAge: 24 * time.Hour},
 		"profile": profileData{Sessions: []store.Session{{ID: []byte("12345678901234567890123456789012"), CreatedAt: now, LastSeenAt: now},
-			{ID: make([]byte, 32), CreatedAt: now}}, CurrentID: make([]byte, 32), CodesLeft: 9},
+			{ID: make([]byte, 32), CreatedAt: now}}, CurrentID: make([]byte, 32), CodesLeft: 9, Security: audit},
 	}
 }
 
@@ -193,7 +239,17 @@ func TestRenderAllPagesBothLanguages(t *testing.T) {
 	if !strings.Contains(pages["dashboard/de"], `lang="de"`) || !strings.Contains(pages["dashboard/en"], `hx-headers='{"X-CSRF-Token":"tok"}'`) {
 		t.Fatal("lang or CSRF header missing")
 	}
+	// Guard reasons are stored in English and rendered localized from their numbers.
+	if g := pages["admin_guards/de"]; !strings.Contains(g, "Sicherheitsstopp: 40 von 50 Einträgen") || strings.Contains(g, "safety guard") {
+		t.Fatal("guard reason not localized (de)")
+	}
+	if !strings.Contains(pages["admin_guards/en"], "Safety guard: 40 of 50 items") {
+		t.Fatal("guard reason not localized (en)")
+	}
 	for name, body := range pages {
+		if plain := strings.ReplaceAll(body, "sysAccount", ""); strings.HasSuffix(name, "/de") && (strings.Contains(plain, "Collection") || strings.Contains(plain, "Account")) {
+			t.Errorf("%s: English terminology in German UI", name)
+		}
 		if strings.Contains(body, "style=") || strings.Contains(body, "<script>") || strings.Contains(body, "hx-on") {
 			t.Errorf("%s: inline style/script found", name)
 		}

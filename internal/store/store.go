@@ -90,20 +90,22 @@ func (sv *Server) ServiceSecret(box *secrets.Box) (string, error) {
 // Account is an archived DAV account. The secret is only available through
 // Secret, never as a plain field.
 type Account struct {
-	ID           int64
-	ServerID     int64
-	Email        string
-	DisplayName  string
-	AuthMode     string
-	Username     string
-	PrincipalURL string
-	SyncInterval time.Duration // 0 = global default
-	Enabled      bool
-	LastSyncAt   *time.Time
-	LastStatus   string
-	LastError    string
-	RemoteID     string // provider account id ("" = unknown)
-	ImportSource string // manual or provider
+	ID            int64
+	ServerID      int64
+	Email         string
+	DisplayName   string
+	AuthMode      string
+	Username      string
+	PrincipalURL  string
+	SyncInterval  time.Duration // 0 = global default
+	Enabled       bool
+	LastSyncAt    *time.Time
+	LastStatus    string
+	LastError     string
+	RemoteID      string // provider account id ("" = unknown)
+	ImportSource  string // manual or provider
+	Failures      int    // consecutive failed runs
+	RetentionDays int    // 0 = global default
 
 	secretEnc   []byte
 	secretKeyID string
@@ -254,13 +256,13 @@ func mapCheck(err error) error {
 
 const accountCols = `id, server_id, email, display_name, auth_mode, username, coalesce(principal_url,''),
 	coalesce(extract(epoch FROM sync_interval)::bigint, 0), enabled, last_sync_at, coalesce(last_status,''),
-	coalesce(last_error,''), coalesce(remote_id,''), import_source, secret_enc, secret_key_id`
+	coalesce(last_error,''), coalesce(remote_id,''), import_source, consecutive_failures, coalesce(retention_days,0), secret_enc, secret_key_id`
 
 func scanAccount(row pgx.Row) (Account, error) {
 	var a Account
 	var secs int64
 	err := row.Scan(&a.ID, &a.ServerID, &a.Email, &a.DisplayName, &a.AuthMode, &a.Username, &a.PrincipalURL,
-		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError, &a.RemoteID, &a.ImportSource, &a.secretEnc, &a.secretKeyID)
+		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError, &a.RemoteID, &a.ImportSource, &a.Failures, &a.RetentionDays, &a.secretEnc, &a.secretKeyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -310,19 +312,6 @@ func (s *Store) SetAccountEnabled(ctx context.Context, actor string, id int64, e
 		}
 		return Audit(ctx, tx, actor, action, "account", fmt.Sprint(id), nil)
 	})
-}
-
-// DueAccounts returns enabled accounts whose interval (own or def) has
-// elapsed since the last sync, oldest first.
-func (s *Store) DueAccounts(ctx context.Context, def time.Duration) ([]int64, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id FROM archive_accounts
-		WHERE enabled AND (last_sync_at IS NULL OR
-			last_sync_at + coalesce(sync_interval, make_interval(secs => $1::bigint)) <= now())
-		ORDER BY last_sync_at NULLS FIRST, id`, int64(def/time.Second))
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // RotateSecrets re-encrypts every account secret (and restore secret) not
@@ -386,6 +375,14 @@ func (s *Store) RotateSecrets(ctx context.Context, actor string, box *secrets.Bo
 			return err
 		}
 		n += m
+		if m, err = rotateChannels(ctx, tx, box); err != nil {
+			return err
+		}
+		n += m
+		if _, err := EmitTx(ctx, tx, Event{Kind: EvKeyRotated, Severity: "info",
+			Params: map[string]any{"secrets": n, "key_id": box.CurrentKeyID()}}); err != nil {
+			return err
+		}
 		return Audit(ctx, tx, actor, "key.rotate", "", "", map[string]any{"secrets": n, "key_id": box.CurrentKeyID()})
 	})
 	return n, err

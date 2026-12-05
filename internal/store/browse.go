@@ -47,11 +47,20 @@ type AccountView struct {
 	Items        int64
 	Versions     int64
 	Deleted      int64
+
+	Failures        int        // consecutive failed runs
+	RetentionDays   int        // own retention (0 = global default)
+	RetentionCutoff *time.Time // earliest reliably reconstructible point (last retention run)
+	Guards          int        // collections with withheld deletions
+	ServerCred      bool       // service_account mode with the server's credential
 }
 
 const accountViewSQL = `SELECT a.id, a.server_id, s.name, a.email, a.display_name, a.auth_mode, a.username,
 	coalesce(a.principal_url,''), coalesce(extract(epoch FROM a.sync_interval)::bigint, 0), a.enabled, a.last_sync_at,
 	coalesce(a.last_status,''), coalesce(a.last_error,''),
+	a.consecutive_failures, coalesce(a.retention_days, 0), a.retention_cutoff,
+	(SELECT count(*) FROM deletion_guards g JOIN collections c ON c.id = g.collection_id WHERE c.account_id = a.id),
+	a.auth_mode = 'service_account' AND a.secret_enc IS NULL,
 	(SELECT count(*) FROM collections c WHERE c.account_id = a.id),
 	(SELECT count(*) FROM items i JOIN collections c ON c.id = i.collection_id WHERE c.account_id = a.id),
 	(SELECT count(*) FROM item_versions v JOIN items i ON i.id = v.item_id JOIN collections c ON c.id = i.collection_id
@@ -63,7 +72,8 @@ func scanAccountView(r pgx.Row) (AccountView, error) {
 	var a AccountView
 	var secs int64
 	err := r.Scan(&a.ID, &a.ServerID, &a.ServerName, &a.Email, &a.DisplayName, &a.AuthMode, &a.Username, &a.PrincipalURL,
-		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError, &a.Collections, &a.Items, &a.Versions, &a.Deleted)
+		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError,
+		&a.Failures, &a.RetentionDays, &a.RetentionCutoff, &a.Guards, &a.ServerCred, &a.Collections, &a.Items, &a.Versions, &a.Deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
