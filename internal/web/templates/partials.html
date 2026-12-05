@@ -1,0 +1,75 @@
+{{define "sync_status"}}{{$st := .Data.Status}}
+<div id="sync-status" class="syncbox" aria-live="polite"{{if $st.Active}} hx-get="/admin/accounts/{{$st.AccountID}}/status" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+  {{with .FlashErr}}<p class="flash err" role="alert">{{.}}</p>{{end}}
+  {{if $st.Active}}
+    <p><span class="badge st-running">{{.St "running"}}</span> {{.T "sync.in_progress"}}
+    <a href="/admin/accounts/{{$st.AccountID}}">{{.T "sync.refresh"}}</a></p>
+  {{else}}
+    <p><span class="badge st-{{or $st.LastStatus "never"}}">{{.St $st.LastStatus}}</span>
+    {{if $st.LastSyncAt}}<span class="muted">{{.T "sync.last"}} {{$.Time $st.LastSyncAt}}</span>{{end}}</p>
+    {{with $st.LastError}}<p class="error-text">{{.}}</p>{{end}}
+  {{end}}
+  {{if not $st.Available}}<p class="muted">{{.T "sync.unavailable"}}</p>{{end}}
+</div>
+{{end}}
+
+{{define "account_fields"}}{{$f := .Data.Form}}
+  <label for="email">{{.T "acc.email"}}</label>
+  <input id="email" name="email" type="email" required maxlength="254" value="{{$f.Email}}">
+  <label for="display_name">{{.T "acc.display_name"}}</label>
+  <input id="display_name" name="display_name" maxlength="200" value="{{$f.DisplayName}}">
+  <label for="auth_mode">{{.T "acc.auth_mode"}}</label>
+  <select id="auth_mode" name="auth_mode">
+    {{range $m := (list "app_password" "service_account")}}<option value="{{$m}}"{{if eq $m $f.AuthMode}} selected{{end}}>{{$.T (printf "mode.%s" $m)}}</option>{{end}}
+  </select>
+  <label for="username">{{.T "acc.username"}}</label>
+  <input id="username" name="username" maxlength="254" value="{{$f.Username}}" autocomplete="off" aria-describedby="user-hint">
+  <p id="user-hint" class="hint">{{.T "acc.username_hint"}}</p>
+  <label for="principal_url">{{.T "acc.principal"}}</label>
+  <input id="principal_url" name="principal_url" maxlength="2000" value="{{$f.PrincipalURL}}" aria-describedby="principal-hint">
+  <p id="principal-hint" class="hint">{{.T "acc.principal_hint"}}</p>
+  <label for="interval">{{.T "acc.interval"}}</label>
+  <input id="interval" name="interval" maxlength="20" value="{{$f.Interval}}" placeholder="1h" aria-describedby="interval-hint">
+  <p id="interval-hint" class="hint">{{.T "acc.interval_hint"}}</p>
+{{end}}
+
+{{define "user_fields"}}{{$u := .Data.User}}
+  <label for="display_name">{{.T "users.display_name"}}</label>
+  <input id="display_name" name="display_name" maxlength="200" value="{{$u.DisplayName}}">
+  <label for="email">{{.T "users.email"}}</label>
+  <input id="email" name="email" type="email" maxlength="254" value="{{$u.Email}}">
+  <label for="role">{{.T "users.role"}}</label>
+  <select id="role" name="role">
+    {{range $r := (list "user" "admin")}}<option value="{{$r}}"{{if eq $r $u.Role}} selected{{end}}>{{$.T (printf "role.%s" $r)}}</option>{{end}}
+  </select>
+  <label for="language">{{.T "users.language"}}</label>
+  <select id="language" name="language">
+    <option value="">{{.T "lang.auto"}}</option>
+    <option value="en"{{if eq $u.Language "en"}} selected{{end}} lang="en">English</option>
+    <option value="de"{{if eq $u.Language "de"}} selected{{end}} lang="de">Deutsch</option>
+  </select>
+{{end}}
+
+{{define "runs"}}
+{{if .Data.Runs}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "dash.runs"}}"><table>
+  <thead><tr>
+    <th scope="col">{{.T "runs.started"}}</th><th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.status"}}</th>
+    <th scope="col" class="num">{{.T "runs.new"}}</th><th scope="col" class="num">{{.T "runs.changed"}}</th>
+    <th scope="col" class="num">{{.T "runs.deleted"}}</th><th scope="col">{{.T "runs.error"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data.Runs}}
+    <tr>
+      <td>{{$.Time .StartedAt}}</td><td>{{.AccountEmail}}</td>
+      <td><span class="badge st-{{.Status}}">{{$.St .Status}}</span></td>
+      <td class="num">{{.Counts.New}}</td><td class="num">{{.Counts.Changed}}</td><td class="num">{{.Counts.Deleted}}</td>
+      <td class="small">{{or (short .Error 200) $.Dash}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<p class="empty">{{.T "runs.none"}}</p>
+{{end}}
+{{end}}

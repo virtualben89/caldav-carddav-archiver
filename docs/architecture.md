@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1" below). Web UI, providers, retention, notifications and restore are still target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"). Search/export, providers, retention, notifications and restore are still target design.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); later `create-admin`.
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2).
 
 ## Data model (core)
 
@@ -135,11 +135,57 @@ Full reconciliation: some servers (e.g. Stalwart) answer an unknown or reset syn
 
 Sync locking order: load account and server (no connection held) → per-server semaphore → acquire a pooled connection and try the per-account advisory lock (`ErrBusy` if taken). The pgx pool defaults to `max(ARCHIVER_SYNC_CONCURRENCY*2+4, 10)` connections unless the database URL sets `pool_max_conns`.
 
+## Implemented in M2
+
+Packages: `internal/auth` (password hashing, TOTP, recovery codes, throttle), `internal/store/users.go` + `browse.go`, `internal/web` (handlers, sessions, CSRF, templates), `cmd/archiver/user.go`.
+
+### Schema (migration `0002_web.sql`)
+
+| Table | Purpose |
+|---|---|
+| `users` | username (unique on `lower(username)`), email, display name, role `admin`/`user`, Argon2id PHC hash, `password_must_change`, `disabled`, language, TOTP secret (`totp_secret_enc` + key id, AAD `users:<id>:totp`), `totp_enabled`, `totp_last_step` (replay guard), `failed_logins`, `locked_until`, timestamps |
+| `user_account_access` | user ↔ archive account assignment (read access for role `user`) |
+| `recovery_codes` | SHA-256 of each normalized code (~78 random bits each, so a fast hash suffices), `used_at` |
+| `sessions` | id = SHA-256 of the cookie token, user, state `pending_2fa`/`active`, per-session CSRF token, created/last seen/expires, IP, user agent |
+
+`settings` (from 0001) stores `require_2fa_all`. `rotate-key` also re-encrypts TOTP secrets in the same transaction.
+
+### Authentication
+
+- **Bootstrap:** the first admin only via `archiver user create-admin` (password from stdin or a no-echo prompt). The CLI also covers recovery: reset password / 2FA, disable / enable (enable clears a lockout).
+- **Passwords:** Argon2id m=64 MiB, t=3, p=4, 16-byte salt, 32-byte key, PHC string; rehash on login when parameters change. 12–256 characters. Unknown users get a dummy hash (same timing), all failures show one generic message. At most 4 hashes run concurrently (memory bound).
+- **TOTP:** RFC 6238 (SHA1, 6 digits, 30 s), ±1 step, a step ≤ `totp_last_step` is rejected; the step is consumed with a conditional `UPDATE` so concurrent requests cannot reuse it. Enrollment: secret stored encrypted but not enabled, QR code rendered server-side as inline SVG (`rsc.io/qr`: tiny, pure Go, no dependencies) plus the base32 key; confirming a code enables TOTP and shows 10 recovery codes once. Admins (and everyone if `require_2fa_all`) are forced into enrollment before any other page.
+- **Throttling:** in-memory per client IP and per username (sliding 15 min window, 5 free failures, then 1 s, 2 s, 4 s … up to 15 min), plus a DB lockout after 10 failed password or second-factor attempts for 15 min. Client IP comes from `X-Forwarded-For` (rightmost untrusted hop) only when the peer is in `ARCHIVER_TRUSTED_PROXIES`.
+
+### Sessions
+
+Cookie `__Host-cca_session` (secure) or `cca_session`, `HttpOnly`, `SameSite=Strict`, `Path=/`; Secure when `ARCHIVER_BASE_URL` is https or `ARCHIVER_COOKIE_SECURE=true`. The cookie holds 32 random bytes; the DB stores only their SHA-256. A password login creates a session in state `pending_2fa` (max. 10 min) when TOTP is enabled; passing the second factor, enrolling, and changing the password each issue a new session id. Idle (2 h) and absolute (24 h) timeouts are checked on every request; `last_seen_at` is written at most once a minute; expired rows are deleted every 10 minutes. Password change/reset, 2FA reset and disabling a user revoke the user's other sessions. Users can list and end their own sessions.
+
+### Request pipeline and authorization
+
+`accessLog → securityHeaders → requestID → recoverer → loadSession → csrf → mux`. Routes are wrapped in `need(level, handler)` with levels `pending` (TOTP step), `setup` (forced password change / enrollment, logout), `user` (all gates passed) and `admin` (403 otherwise). Gates are derived from the user row on every request, so e.g. promoting a user to admin forces enrollment at their next click.
+
+Archive data is only read through `store.Visible*` functions that take a `Viewer{UserID, Admin}` and filter in SQL (`$admin OR EXISTS user_account_access`). An unassigned account, collection, item or version is therefore indistinguishable from a missing one (404); a version id must additionally belong to the requested item. Admin-only pages return 403 for users. An integration test checks this matrix.
+
+### CSRF
+
+All state changes are POST. The `csrf` middleware first requires a same-origin request (`Sec-Fetch-Site: same-origin`, else `Origin` equal to the `ARCHIVER_BASE_URL` / request origin; requests without either header are non-browser clients), then the per-session synchronizer token from the `csrf_token` form field or the `X-CSRF-Token` header (set for htmx via `hx-headers` on `<body>`, no inline script). Only `POST /login` is accepted without a session (origin check only). Bodies are capped at 1 MiB.
+
+### UI
+
+html/template with one layout and one file per page; every string comes from the i18n catalogs (language: user preference > `cca_lang` cookie from the login page switcher > `Accept-Language` > en). htmx is progressive enhancement only: "sync now" swaps a status box that polls every 3 s while a sync is queued/running (with a plain "refresh" link and a full-page POST/redirect without JS), "test connection" swaps its result box. `htmx-config` disables eval, script tags, indicator styles and the history cache and restricts requests to the own origin. Static assets get content-hash URLs (`?h=`) served with `immutable` caching, otherwise ETag revalidation. Pages are `Cache-Control: no-store`. The diff between two versions is a line LCS (common prefix/suffix trimmed, table capped at 4 M cells, beyond that "all removed / all added"). Downloads use `text/calendar` / `text/vcard` and a filename built only from integers (`event-<item>-v<n>.ics`).
+
+Timestamps are stored in UTC and rendered by one helper (`Page.Time`) in the zone from `ARCHIVER_TIMEZONE` (IANA name, default UTC, validated at startup, `time/tzdata` embedded for distroless): `<time datetime title>` with RFC3339, text `2026-12-04 22:18 CET` (en) or `04.12.2026, 22:18 CET` (de). All-day iCalendar dates stay plain dates (no zone shift). Data tables sit in a keyboard-focusable, labelled `role="region"` scroll container; empty cells show an em dash announced as "none".
+
+"Sync now" goes through a scheduler trigger queue (one queued/running entry per account per process); `syncer.Running` additionally checks `pg_locks` for the advisory lock, so a CLI sync also shows as "already running".
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer; Mailcow API mocked.
 
 M1: unit tests cover crypto incl. tamper detection, multistatus parsing (real Stalwart captures and SOGo-style fixtures in `internal/dav/testdata`), field extraction, versioning/plan/guard decisions and the DAV client against an in-memory fake server (`internal/dav/davtest`). Integration tests (`-tags integration`) run the syncer against Postgres with the fake server (lifecycle, token fallback, guard, locking, rotation) and against a real Stalwart (incl. `user%master` login).
+
+M2: unit tests for Argon2id (incl. rehash), TOTP (RFC 6238 vectors, skew, replay), recovery codes, throttle backoff, CSRF/origin checks, session expiry, client IP parsing, diff, static caching, and a render test of every page in en + de that fails on any missing key. Integration tests drive the real handler chain over HTTP against Postgres: forced admin enrollment, TOTP and recovery-code login, replay rejection, RBAC/IDOR matrix, last-admin protection, CSRF rejection, throttle + lockout, session revocation and expiry, admin account flow.
 
 ## Milestones
 

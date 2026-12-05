@@ -1,0 +1,21 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{.T "enroll.title"}}</h1>
+  {{if .Data.Forced}}<p class="notice">{{.T "enroll.forced"}}</p>{{end}}
+  <ol class="steps">
+    <li>{{.T "enroll.step_scan"}}
+      <figure class="qrwrap">{{.Data.QR}}<figcaption class="visually-hidden">{{.T "enroll.qr_alt"}}</figcaption></figure>
+      <p>{{.T "enroll.manual"}}</p>
+      <p><code class="secret">{{.Data.Secret}}</code></p>
+    </li>
+    <li>{{.T "enroll.step_confirm"}}
+      <form method="post" action="/setup/2fa" class="stack">
+        <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+        <label for="code">{{.T "totp.code"}}</label>
+        <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" autocomplete="one-time-code" required maxlength="7">
+        <button class="btn primary" type="submit">{{.T "enroll.submit"}}</button>
+      </form>
+    </li>
+  </ol>
+</section>
+{{end}}

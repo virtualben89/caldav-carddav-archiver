@@ -85,6 +85,9 @@ func (s *Store) CreateServer(ctx context.Context, actor string, sv Server) (int6
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO source_servers (kind, name, base_url, tls_skip_verify, ca_pem)
 			VALUES ($1,$2,$3,$4,NULLIF($5,'')) RETURNING id`, sv.Kind, sv.Name, sv.BaseURL, sv.TLSSkipVerify, sv.CAPEM).Scan(&id)
+		if isUnique(err) {
+			return ErrConflict
+		}
 		if err != nil {
 			return err
 		}
@@ -130,6 +133,9 @@ func (s *Store) CreateAccount(ctx context.Context, actor string, box *secrets.Bo
 			VALUES ($1,$2,$3,$4,$5,'\x','',NULLIF($6,''), CASE WHEN $7::bigint > 0 THEN make_interval(secs => $7::bigint) END)
 			RETURNING id`,
 			a.ServerID, a.Email, a.DisplayName, a.AuthMode, a.Username, a.PrincipalURL, int64(a.SyncInterval/time.Second)).Scan(&id)
+		if isUnique(err) {
+			return ErrConflict
+		}
 		if err != nil {
 			return err
 		}
@@ -268,7 +274,129 @@ func (s *Store) RotateSecrets(ctx context.Context, actor string, box *secrets.Bo
 			}
 			n++
 		}
+		m, err := rotateTOTP(ctx, tx, box)
+		if err != nil {
+			return err
+		}
+		n += m
 		return Audit(ctx, tx, actor, "key.rotate", "", "", map[string]any{"secrets": n, "key_id": box.CurrentKeyID()})
 	})
 	return n, err
+}
+
+// rotateTOTP re-encrypts users' TOTP secrets (AAD "users:<id>:totp").
+func rotateTOTP(ctx context.Context, tx pgx.Tx, box *secrets.Box) (int, error) {
+	type row struct {
+		id    int64
+		enc   []byte
+		keyID string
+	}
+	rows, err := tx.Query(ctx, `SELECT id, totp_secret_enc, totp_key_id FROM users
+		WHERE totp_secret_enc IS NOT NULL AND totp_key_id <> $1 ORDER BY id FOR UPDATE`, box.CurrentKeyID())
+	if err != nil {
+		return 0, err
+	}
+	todo, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var x row
+		return x, r.Scan(&x.id, &x.enc, &x.keyID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, x := range todo {
+		aad := secrets.UserAAD(x.id, "totp")
+		pt, err := box.Decrypt(x.enc, x.keyID, aad)
+		if err != nil {
+			return 0, fmt.Errorf("user %d totp: %w", x.id, err)
+		}
+		ct, keyID, err := box.Encrypt(pt, aad)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET totp_secret_enc=$2, totp_key_id=$3 WHERE id=$1`, x.id, ct, keyID); err != nil {
+			return 0, err
+		}
+	}
+	return len(todo), nil
+}
+
+// UpdateServer changes a server's editable fields (kind, name, URL, TLS options).
+func (s *Store) UpdateServer(ctx context.Context, actor string, sv Server) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE source_servers SET kind=$2, name=$3, base_url=$4, tls_skip_verify=$5,
+			ca_pem=NULLIF($6,''), updated_at=now() WHERE id=$1`, sv.ID, sv.Kind, sv.Name, sv.BaseURL, sv.TLSSkipVerify, sv.CAPEM)
+		if isUnique(err) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return Audit(ctx, tx, actor, "server.update", "server", fmt.Sprint(sv.ID),
+			map[string]any{"name": sv.Name, "kind": sv.Kind, "base_url": sv.BaseURL, "tls_skip_verify": sv.TLSSkipVerify, "ca": sv.CAPEM != ""})
+	})
+}
+
+// DeleteServer removes a server that has no accounts (ErrInUse otherwise).
+func (s *Store) DeleteServer(ctx context.Context, actor string, id int64) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM archive_accounts WHERE server_id=$1`, id).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrInUse
+		}
+		var name string
+		err := tx.QueryRow(ctx, `DELETE FROM source_servers WHERE id=$1 RETURNING name`, id).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return Audit(ctx, tx, actor, "server.delete", "server", fmt.Sprint(id), map[string]any{"name": name})
+	})
+}
+
+// UpdateAccount changes an account's editable fields (not server or secret).
+func (s *Store) UpdateAccount(ctx context.Context, actor string, a Account) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE archive_accounts SET email=$2, display_name=$3, auth_mode=$4, username=$5,
+			principal_url=NULLIF($6,''), sync_interval=CASE WHEN $7::bigint > 0 THEN make_interval(secs => $7::bigint) END,
+			updated_at=now() WHERE id=$1`,
+			a.ID, a.Email, a.DisplayName, a.AuthMode, a.Username, a.PrincipalURL, int64(a.SyncInterval/time.Second))
+		if isUnique(err) {
+			return ErrConflict
+		}
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return Audit(ctx, tx, actor, "account.update", "account", fmt.Sprint(a.ID), map[string]any{
+			"email": a.Email, "auth_mode": a.AuthMode, "username": a.Username, "principal_url": a.PrincipalURL,
+			"sync_interval": a.SyncInterval.String()})
+	})
+}
+
+// SetAccountSecret replaces an account's DAV secret.
+func (s *Store) SetAccountSecret(ctx context.Context, actor string, box *secrets.Box, id int64, secret string) error {
+	ct, keyID, err := box.Encrypt([]byte(secret), secrets.AccountAAD(id, "secret"))
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE archive_accounts SET secret_enc=$2, secret_key_id=$3, updated_at=now() WHERE id=$1`, id, ct, keyID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return Audit(ctx, tx, actor, "account.secret_replace", "account", fmt.Sprint(id), nil)
+	})
 }

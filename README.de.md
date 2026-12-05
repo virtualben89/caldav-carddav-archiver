@@ -8,7 +8,7 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 
 ## Status
 
-**Frühe Entwicklung, Meilenstein M1 (Sync-Engine, noch keine Web-Oberfläche).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschmarkierung, Scheduler in `serve` sowie CLI-Befehle für Server, Accounts und Sync. Archivinhalte lassen sich bisher nur in der Datenbank ansehen. Noch nicht für Produktivdaten geeignet.
+**Frühe Entwicklung, Meilenstein M2 (Web-Oberfläche).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschmarkierung, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard und ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download. Noch nicht: Suche und ZIP-Export (M3), Provider-Import (M4). Noch nicht für Produktivdaten geeignet.
 
 ## Roadmap
 
@@ -40,7 +40,21 @@ curl http://127.0.0.1:8080/healthz
 
 Die App lauscht nur auf `127.0.0.1:8080`; davor gehört ein Reverse Proxy (siehe `compose.traefik.example.yaml`). Die Datenbank liegt in einem internen Netz und wird nicht veröffentlicht. Migrationen laufen beim Start automatisch.
 
-### Account archivieren (CLI)
+### Erster Admin
+
+Der erste Administrator lässt sich nur auf der Kommandozeile anlegen; das Passwort kommt über stdin oder eine verdeckte Eingabe, nie als Flag:
+
+```sh
+docker compose exec app /archiver user create-admin --username admin --email admin@example.com
+```
+
+Danach in der Web-Oberfläche anmelden. Admins müssen direkt nach dem ersten Passwort-Login TOTP (Authenticator-App) einrichten; zehn Einmal-Wiederherstellungscodes werden einmalig angezeigt. Weitere Benutzer werden in der Oberfläche angelegt (Benutzer): Admins sehen alles, Benutzer nur die ihnen zugewiesenen Archiv-Accounts (nur lesend). Eine globale Einstellung kann 2FA für alle Benutzer vorschreiben.
+
+Notfallzugang per CLI (alles im Audit-Log): `user list`, `user reset-password --username U`, `user reset-2fa --username U`, `user disable|enable --username U` (`enable` hebt auch eine Login-Sperre auf).
+
+### Account archivieren
+
+In der Web-Oberfläche: Server → Server hinzufügen, dann Konten → Konto hinzufügen (das DAV-Passwort wird verschlüsselt gespeichert und kann nur ersetzt, nie angezeigt werden), „Verbindung testen“, „Jetzt synchronisieren“. Dasselbe geht per CLI:
 
 ```sh
 arch() { docker compose exec -T app /archiver "$@"; }
@@ -75,12 +89,20 @@ Jede Variable kann auch als `<NAME>_FILE` angegeben werden (Pfad zu einer Datei 
 | `ARCHIVER_DAV_MAX_RESOURCE_MIB` | `10` | Maximale Größe eines Termins/einer Aufgabe/eines Kontakts |
 | `ARCHIVER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `ARCHIVER_TRUSTED_PROXIES` | – | Kommagetrennte CIDRs, deren `X-Forwarded-*`-Header vertraut wird |
-| `ARCHIVER_BASE_URL` | – | Öffentliche URL, z. B. `https://archive.example.com` |
+| `ARCHIVER_BASE_URL` | – | Öffentliche URL, z. B. `https://archive.example.com`. Dient auch der CSRF-Origin-Prüfung und bei https für sichere Cookies |
+| `ARCHIVER_COOKIE_SECURE` | `auto` | `auto` (sichere Cookies, wenn `ARCHIVER_BASE_URL` https ist), `true` oder `false` |
+| `ARCHIVER_SESSION_IDLE_TIMEOUT` | `2h` | Web-Sitzung endet nach so langer Inaktivität (≥ 5m) |
+| `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute Lebensdauer einer Web-Sitzung (≥ 5m) |
+| `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Wird in der Oberfläche angezeigt und als TOTP-Aussteller verwendet |
+| `ARCHIVER_TIMEZONE` | `UTC` | IANA-Zeitzone (z. B. `Europe/Berlin`), in der die Oberfläche Zeitstempel anzeigt; gespeichert wird weiterhin UTC. Ungültige Namen brechen den Start ab |
+
+Die Web-Oberfläche braucht `ARCHIVER_DATABASE_URL` und `ARCHIVER_MASTER_KEY`; ohne beide wird nur eine „Nicht konfiguriert“-Seite ausgeliefert.
 
 ## Sicherheitshinweise
 
 - Distroless-nonroot-Image, schreibgeschütztes Root-Dateisystem, alle Capabilities entfernt, `no-new-privileges`.
 - Strikte CSP ohne Inline-Script/-Style, keine Drittanbieter-Assets; HSTS nur hinter TLS.
+- Web-Login: Argon2id-Passwort-Hashes, TOTP (Pflicht für Admins) mit Einmal-Wiederherstellungscodes, serverseitige Sitzungen (`HttpOnly`, `SameSite=Strict`, Leerlauf- und absolutes Timeout, neue Sitzungs-ID bei Login und nach 2FA), CSRF-Tokens plus Same-Origin-Prüfung, Login-Drosselung pro IP und Benutzername plus Kontosperre. Jede Archivabfrage ist auf die Accounts beschränkt, die ein Benutzer sehen darf.
 - Geheimnisse nur per Umgebung oder `_FILE`, nie im Log. DAV-Zugangsdaten werden AES-256-GCM-verschlüsselt gespeichert.
 - Der DAV-Client spricht nur mit dem konfigurierten Server (keine Redirects auf andere Hosts), prüft TLS standardmäßig und begrenzt Antwortgrößen und XML-Tiefe.
 - Archivsicherheit: Es wird nie etwas endgültig gelöscht; Massenlöschungen und verschwundene Collections hält eine Sperre zurück (siehe [docs/architecture.md](docs/architecture.md)).

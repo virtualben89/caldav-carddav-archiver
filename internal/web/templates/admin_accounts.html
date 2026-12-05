@@ -1,0 +1,24 @@
+{{define "content"}}
+<div class="titlebar"><h1>{{.T "nav.accounts"}}</h1><a class="btn primary" href="/admin/accounts/new">{{.T "acc.add"}}</a></div>
+{{if .Data}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "nav.accounts"}}"><table>
+  <thead><tr>
+    <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.server"}}</th><th scope="col">{{.T "acc.auth_mode"}}</th>
+    <th scope="col">{{.T "acc.interval"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col">{{.T "acc.last_sync"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data}}
+    <tr>
+      <td><a href="/admin/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+      <td>{{.ServerName}}</td><td>{{$.T (printf "mode.%s" .AuthMode)}}</td>
+      <td>{{or (dur .SyncInterval) ($.T "acc.interval_default")}}</td>
+      <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
+      <td>{{$.Time .LastSyncAt}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<p class="empty">{{.T "dash.no_accounts_admin"}}</p>
+{{end}}
+{{end}}

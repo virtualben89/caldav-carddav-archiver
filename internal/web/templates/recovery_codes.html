@@ -1,0 +1,11 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>{{.T "codes.title"}}</h1>
+  <p class="notice">{{.T "codes.warning"}}</p>
+  <ol class="codes">
+    {{range .Data}}<li><code>{{.}}</code></li>{{end}}
+  </ol>
+  <p class="muted">{{.T "codes.usage"}}</p>
+  <p><a class="btn primary" href="/">{{.T "codes.continue"}}</a></p>
+</section>
+{{end}}

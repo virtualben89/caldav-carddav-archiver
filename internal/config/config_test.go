@@ -28,6 +28,27 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestWebSettings(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.SessionIdleTimeout != 2*time.Hour || c.SessionMaxAge != 24*time.Hour ||
+		c.InstanceName != "caldav-carddav-archiver" || c.CookieSecure != "auto" || c.SecureCookies() {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	for _, tc := range []struct {
+		base, mode string
+		want       bool
+	}{{"https://a.example", "", true}, {"http://a.example", "", false}, {"http://a.example", "true", true}, {"https://a.example", "false", false}} {
+		c, err := Load(env(map[string]string{"ARCHIVER_BASE_URL": tc.base, "ARCHIVER_COOKIE_SECURE": tc.mode}))
+		if err != nil || c.SecureCookies() != tc.want {
+			t.Errorf("%+v: got %v %v", tc, c.SecureCookies(), err)
+		}
+	}
+	c, err = Load(env(map[string]string{"ARCHIVER_SESSION_IDLE_TIMEOUT": "48h", "ARCHIVER_SESSION_MAX_AGE": "12h", "ARCHIVER_INSTANCE_NAME": " Archive "}))
+	if err != nil || c.SessionIdleTimeout != 12*time.Hour || c.InstanceName != "Archive" {
+		t.Fatalf("idle capped to max age: %+v %v", c, err)
+	}
+}
+
 func TestFullResyncInterval(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil || c.FullResyncInterval != 24*time.Hour {
@@ -92,6 +113,9 @@ func TestInvalid(t *testing.T) {
 		"zero workers":   {"ARCHIVER_SYNC_CONCURRENCY": "0"},
 		"guard > 100":    {"ARCHIVER_DELETE_GUARD_PERCENT": "101"},
 		"bad old key":    {"ARCHIVER_MASTER_KEY_OLD": "!!!"},
+		"cookie secure":  {"ARCHIVER_COOKIE_SECURE": "maybe"},
+		"short idle":     {"ARCHIVER_SESSION_IDLE_TIMEOUT": "1m"},
+		"bad max age":    {"ARCHIVER_SESSION_MAX_AGE": "forever"},
 	} {
 		if _, err := Load(env(m)); err == nil {
 			t.Errorf("%s: expected error", name)

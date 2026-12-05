@@ -95,3 +95,48 @@ func TestSchedulerConcurrencyAndShutdown(t *testing.T) {
 		t.Fatal("scheduler did not stop")
 	}
 }
+
+func TestTrigger(t *testing.T) {
+	started := make(chan int64, 4)
+	release := make(chan struct{})
+	s := &Scheduler{
+		Source:      &fakeSource{done: map[int64]bool{}},
+		Concurrency: 1,
+		Tick:        time.Hour,
+		Sync: func(ctx context.Context, id int64) error {
+			started <- id
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return nil
+		},
+	}
+	if !s.Trigger(7) {
+		t.Fatal("first trigger rejected")
+	}
+	if s.Trigger(7) || !s.Active(7) {
+		t.Fatal("duplicate trigger accepted or not active")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	if id := <-started; id != 7 {
+		t.Fatal(id)
+	}
+	if !s.Trigger(8) { // queued behind the single worker
+		t.Fatal("second account rejected")
+	}
+	if st := s.Status(); len(st.Active) != 2 {
+		t.Fatalf("status %+v", st)
+	}
+	close(release)
+	if id := <-started; id != 8 {
+		t.Fatal(id)
+	}
+	cancel()
+	<-done
+	if s.Active(7) || s.Active(8) {
+		t.Fatal("still active after finish")
+	}
+}

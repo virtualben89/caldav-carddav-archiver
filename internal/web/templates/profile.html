@@ -1,0 +1,76 @@
+{{define "content"}}{{$u := .User}}
+<h1>{{.T "nav.profile"}}</h1>
+<dl class="facts">
+  <div><dt>{{.T "users.username"}}</dt><dd>{{$u.Username}}</dd></div>
+  <div><dt>{{.T "users.role"}}</dt><dd>{{.T (printf "role.%s" $u.Role)}}</dd></div>
+  {{with $u.Email}}<div><dt>{{$.T "acc.email"}}</dt><dd>{{.}}</dd></div>{{end}}
+  <div><dt>{{.T "profile.password_changed"}}</dt><dd>{{$.Time $u.PasswordChangedAt}}</dd></div>
+</dl>
+
+<div class="grid2">
+<section class="card" aria-labelledby="lang-h">
+  <h2 id="lang-h">{{.T "users.language"}}</h2>
+  <form method="post" action="/profile/language" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="language">{{.T "users.language"}}</label>
+    <select id="language" name="language">
+      <option value="">{{.T "lang.auto"}}</option>
+      <option value="en"{{if eq $u.Language "en"}} selected{{end}} lang="en">English</option>
+      <option value="de"{{if eq $u.Language "de"}} selected{{end}} lang="de">Deutsch</option>
+    </select>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+  <h2>{{.T "password.title"}}</h2>
+  <p><a class="btn" href="/password">{{.T "profile.change_password"}}</a></p>
+</section>
+
+<section class="card" aria-labelledby="tfa-h">
+  <h2 id="tfa-h">{{.T "profile.2fa"}}</h2>
+  {{if $u.TOTPEnabled}}
+    <p><span class="badge st-success">{{.T "users.2fa_on"}}</span> {{.T "profile.codes_left" .Data.CodesLeft}}</p>
+    <form method="post" action="/profile/recovery-codes" class="stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label for="pw-codes">{{.T "password.current"}}</label>
+      <input id="pw-codes" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      <div><button class="btn" type="submit">{{.T "profile.regenerate"}}</button></div>
+    </form>
+    {{if .Data.Required2FA}}
+      <p class="muted">{{.T "profile.2fa_required"}}</p>
+    {{else}}
+    <form method="post" action="/profile/2fa/disable" class="stack">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <label for="pw-disable">{{.T "password.current"}}</label>
+      <input id="pw-disable" name="password" type="password" autocomplete="current-password" required maxlength="1024">
+      <div><button class="btn danger" type="submit">{{.T "profile.disable_2fa"}}</button></div>
+    </form>
+    {{end}}
+  {{else}}
+    <p><span class="badge muted">{{.T "users.2fa_off"}}</span></p>
+    <p><a class="btn primary" href="/setup/2fa">{{.T "profile.enable_2fa"}}</a></p>
+  {{end}}
+</section>
+</div>
+
+<section aria-labelledby="sess-h">
+  <h2 id="sess-h">{{.T "profile.sessions"}}</h2>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "profile.sessions"}}"><table>
+    <thead><tr>
+      <th scope="col">{{.T "profile.session_started"}}</th><th scope="col">{{.T "profile.session_seen"}}</th>
+      <th scope="col">IP</th><th scope="col">{{.T "profile.session_agent"}}</th><th scope="col"><span class="visually-hidden">{{.T "items.actions"}}</span></th>
+    </tr></thead>
+    <tbody>
+    {{range .Data.Sessions}}
+      <tr>
+        <td>{{$.Time .CreatedAt}}</td><td>{{$.Time .LastSeenAt}}</td><td>{{or .IP $.Dash}}</td><td class="small">{{or (short .UserAgent 80) $.Dash}}</td>
+        <td>{{if $.Data.IsCurrent .}}<span class="badge st-success">{{$.T "profile.this_session"}}</span>{{else}}
+          <form method="post" action="/profile/sessions/revoke" class="inline">
+            <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+            <input type="hidden" name="id" value="{{hex .ID}}">
+            <button class="btn small" type="submit">{{$.T "profile.revoke"}}</button>
+          </form>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}

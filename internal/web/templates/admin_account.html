@@ -1,0 +1,87 @@
+{{define "content"}}{{$a := .Data.Account}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/accounts">{{.T "nav.accounts"}}</a> › <span aria-current="page">{{$a.Email}}</span></nav>
+<div class="titlebar">
+  <h1>{{$a.Email}} {{if not $a.Enabled}}<span class="badge muted">{{.T "acc.disabled"}}</span>{{end}}</h1>
+  <a href="/archive/accounts/{{$a.ID}}">{{.T "acc.browse"}}</a>
+</div>
+
+<div class="grid2">
+<section class="card" aria-labelledby="sync-h">
+  <h2 id="sync-h">{{.T "sync.title"}}</h2>
+  {{template "sync_status" .}}
+  <form method="post" action="/admin/accounts/{{$a.ID}}/sync" hx-post="/admin/accounts/{{$a.ID}}/sync" hx-target="#sync-status" hx-swap="outerHTML" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn primary" type="submit"{{if not $a.Enabled}} disabled{{end}}>{{.T "sync.now"}}</button>
+  </form>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/{{if $a.Enabled}}disable{{else}}enable{{end}}" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{if $a.Enabled}}{{.T "acc.disable"}}{{else}}{{.T "acc.enable"}}{{end}}</button>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="test-h">
+  <h2 id="test-h">{{.T "test.title"}}</h2>
+  <p class="muted">{{.T "test.intro"}}</p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/test" hx-post="/admin/accounts/{{$a.ID}}/test" hx-target="#test-result" hx-select="#test-result" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn" type="submit">{{.T "test.run"}}</button>
+  </form>
+  <div id="test-result" aria-live="polite">
+  {{if .Data.Tested}}
+    {{if .Data.TestErr}}
+      <p class="flash err" role="alert">{{.T "test.failed"}}: {{.Data.TestErr}}</p>
+    {{else}}
+      <p class="flash ok" role="status">{{.T "test.ok" (len .Data.Test)}}</p>
+      {{if .Data.Test}}<ul class="plain">
+      {{range .Data.Test}}<li>{{$.T (printf "kind.%s" .Kind)}}: <strong>{{or .DisplayName .Href}}</strong> <code class="small">{{.Href}}</code></li>{{end}}
+      </ul>{{end}}
+    {{end}}
+  {{end}}
+  </div>
+</section>
+</div>
+
+<section class="card" aria-labelledby="edit-h">
+  <h2 id="edit-h">{{.T "acc.settings"}}</h2>
+  <p class="muted">{{.T "acc.server"}}: <a href="/admin/servers/{{$a.ServerID}}">{{$a.ServerName}}</a></p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    {{template "account_fields" .}}
+    <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+
+<div class="grid2">
+<section class="card" aria-labelledby="secret-h">
+  <h2 id="secret-h">{{.T "acc.secret_replace"}}</h2>
+  <p class="muted">{{.T "acc.secret_never_shown"}}</p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/secret" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="secret">{{.T "acc.secret_new"}}</label>
+    <input id="secret" name="secret" type="password" autocomplete="new-password" required maxlength="4096">
+    <div><button class="btn" type="submit">{{.T "acc.secret_replace"}}</button></div>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="access-h">
+  <h2 id="access-h">{{.T "acc.access"}}</h2>
+  <p class="muted">{{.T "acc.access_hint"}}</p>
+  <form method="post" action="/admin/accounts/{{$a.ID}}/access" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <fieldset>
+      <legend class="visually-hidden">{{.T "acc.access"}}</legend>
+      {{range .Data.Users}}
+      <div class="check"><input id="u{{.ID}}" name="user_id" type="checkbox" value="{{.ID}}"{{if has $.Data.Assigned .ID}} checked{{end}}>
+        <label for="u{{.ID}}">{{.Name}} <span class="muted">({{.Username}})</span></label></div>
+      {{else}}<p class="muted">{{.T "acc.no_users"}} <a href="/admin/users/new">{{.T "users.add"}}</a></p>{{end}}
+    </fieldset>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+</div>
+
+<section aria-labelledby="runs-h">
+  <h2 id="runs-h">{{.T "dash.runs"}}</h2>
+  {{template "runs" .}}
+</section>
+{{end}}

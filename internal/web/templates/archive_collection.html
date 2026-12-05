@@ -1,0 +1,52 @@
+{{define "content"}}{{$c := .Data.Collection}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/archive">{{.T "nav.archive"}}</a> ›
+  <a href="/archive/accounts/{{$c.AccountID}}">{{$c.AccountEmail}}</a> › <span aria-current="page">{{or $c.DisplayName $c.Href}}</span></nav>
+<h1>{{or $c.DisplayName $c.Href}} {{if $c.DeletedAt}}<span class="badge st-failed">{{.T "col.deleted_since"}} {{$.Time $c.DeletedAt}}</span>{{end}}</h1>
+<p class="muted small">{{.T (printf "kind.%s" $c.Kind)}} · <code>{{$c.Href}}</code></p>
+
+<form method="get" action="/archive/collections/{{$c.ID}}" class="filters" role="search">
+  <div>
+    <label for="q">{{.T "items.filter_title"}}</label>
+    <input id="q" name="q" type="search" value="{{.Data.Title}}" maxlength="200">
+  </div>
+  <div>
+    <label for="kind">{{.T "items.kind"}}</label>
+    <select id="kind" name="kind">
+      <option value="">{{.T "items.kind_all"}}</option>
+      {{range $k := (list "event" "todo" "contact" "other")}}<option value="{{$k}}"{{if eq $k $.Data.Kind}} selected{{end}}>{{$.T (printf "kind.%s" $k)}}</option>{{end}}
+    </select>
+  </div>
+  <div class="check">
+    <input id="deleted" name="deleted" type="checkbox" value="1"{{if .Data.Deleted}} checked{{end}}>
+    <label for="deleted">{{.T "items.include_deleted"}}</label>
+  </div>
+  <div><button class="btn" type="submit">{{.T "items.apply"}}</button></div>
+</form>
+
+<p class="muted">{{.T "items.count" .Data.Total}}</p>
+{{if .Data.Items}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "count.items"}}"><table>
+  <thead><tr>
+    <th scope="col">{{.T "items.title"}}</th><th scope="col">{{.T "items.kind"}}</th><th scope="col">{{.T "items.start"}}</th>
+    <th scope="col" class="num">{{.T "count.versions"}}</th><th scope="col">{{.T "items.updated"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range .Data.Items}}
+    <tr{{if .DeletedAt}} class="deleted"{{end}}>
+      <td><a href="/archive/items/{{.ID}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a>
+        {{if .DeletedAt}} <span class="badge st-failed">{{$.T "items.deleted"}}</span>{{end}}</td>
+      <td>{{$.T (printf "kind.%s" .Kind)}}</td><td>{{$.Date .Start}}</td>
+      <td class="num">{{.Versions}}</td><td>{{$.Time .UpdatedAt}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+<nav class="pager" aria-label="{{.T "items.pages"}}">
+  {{if .Data.PrevURL}}<a href="{{.Data.PrevURL}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
+  <span>{{.T "items.page" .Data.Page .Data.Pages}}</span>
+  {{if .Data.NextURL}}<a href="{{.Data.NextURL}}" rel="next">{{.T "items.next"}} ›</a>{{end}}
+</nav>
+{{else}}
+<p class="empty">{{.T "items.none"}}</p>
+{{end}}
+{{end}}

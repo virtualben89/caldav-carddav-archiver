@@ -31,6 +31,8 @@ commands:
   account add|list|enable|disable|test
                               manage archived accounts
   sync --account ID | --all   sync now and print a summary
+  user create-admin|list|reset-password|reset-2fa|disable|enable
+                              manage web UI users (bootstrap and recovery)
   rotate-key                  re-encrypt secrets from ARCHIVER_MASTER_KEY_OLD to ARCHIVER_MASTER_KEY
   healthcheck                 probe the local /healthz (for Docker)
   version                     print the version
@@ -78,6 +80,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return cmdSync(ctx, args)
 	case "rotate-key":
 		return cmdRotateKey(ctx, args)
+	case "user":
+		return cmdUser(ctx, args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return nil
@@ -97,22 +101,25 @@ func serve(ctx context.Context) error {
 		Logger:         a.log,
 		Version:        version,
 		TrustedProxies: a.cfg.TrustedProxies,
+		BaseURL:        a.cfg.BaseURL,
+		CookieSecure:   a.cfg.SecureCookies(),
+		IdleTimeout:    a.cfg.SessionIdleTimeout,
+		MaxAge:         a.cfg.SessionMaxAge,
+		InstanceName:   a.cfg.InstanceName,
+		SyncInterval:   a.cfg.SyncInterval,
+		Location:       a.cfg.Location,
 	}
 	if a.st != nil {
 		opts.Ready = func(ctx context.Context) error { return a.st.Pool.Ping(ctx) }
-	}
-	srv, err := web.New(opts)
-	if err != nil {
-		return err
 	}
 
 	done := make(chan struct{})
 	switch {
 	case a.st == nil:
-		a.log.Warn("ARCHIVER_DATABASE_URL not set: archive and scheduler disabled")
+		a.log.Warn("ARCHIVER_DATABASE_URL not set: web UI, archive and scheduler disabled")
 		close(done)
 	case a.box == nil:
-		a.log.Warn("ARCHIVER_MASTER_KEY not set: scheduler disabled")
+		a.log.Warn("ARCHIVER_MASTER_KEY not set: web UI and scheduler disabled")
 		close(done)
 	default:
 		sy := a.syncer()
@@ -126,8 +133,13 @@ func serve(ctx context.Context) error {
 				return err
 			},
 		}
+		opts.Store, opts.Box, opts.Syncer, opts.Scheduler = a.st, a.box, sy, sched
 		go func() { sched.Run(ctx); close(done) }()
 		a.log.Info("scheduler started", "interval", a.cfg.SyncInterval.String(), "concurrency", a.cfg.SyncConcurrency)
+	}
+	srv, err := web.New(opts)
+	if err != nil {
+		return err
 	}
 	err = srv.Run(ctx)
 	<-done

@@ -1,0 +1,50 @@
+{{define "content"}}
+<h1>{{.T "nav.dashboard"}}</h1>
+{{if .Admin}}
+<section class="card" aria-labelledby="sched-h">
+  <h2 id="sched-h">{{.T "dash.scheduler"}}</h2>
+  {{with .Data.Scheduler}}
+  <dl class="facts">
+    <div><dt>{{$.T "dash.scheduler_state"}}</dt><dd><span class="badge st-success">{{$.T "dash.scheduler_on"}}</span></dd></div>
+    <div><dt>{{$.T "dash.interval"}}</dt><dd>{{dur .Interval}}</dd></div>
+    <div><dt>{{$.T "dash.concurrency"}}</dt><dd>{{.Concurrency}}</dd></div>
+    <div><dt>{{$.T "dash.active"}}</dt><dd>{{len .Active}}</dd></div>
+    <div><dt>{{$.T "dash.since"}}</dt><dd>{{$.Time .Started}}</dd></div>
+  </dl>
+  {{else}}
+  <p><span class="badge st-failed">{{.T "dash.scheduler_off"}}</span></p>
+  {{end}}
+</section>
+{{end}}
+
+<section aria-labelledby="acc-h">
+  <h2 id="acc-h">{{.T "dash.accounts"}}</h2>
+  {{if .Data.Accounts}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "dash.accounts"}}"><table>
+    <thead><tr>
+      <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col">{{.T "acc.last_sync"}}</th>
+      <th scope="col" class="num">{{.T "count.collections"}}</th><th scope="col" class="num">{{.T "count.items"}}</th>
+      <th scope="col" class="num">{{.T "count.versions"}}</th><th scope="col" class="num">{{.T "count.deleted"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range .Data.Accounts}}
+      <tr>
+        <td><a href="/archive/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}
+          {{with .LastError}}<div class="error-text small">{{short . 160}}</div>{{end}}</td>
+        <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
+        <td>{{$.Time .LastSyncAt}}</td>
+        <td class="num">{{.Collections}}</td><td class="num">{{.Items}}</td><td class="num">{{.Versions}}</td><td class="num">{{.Deleted}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}
+  <p class="empty">{{if .Admin}}{{.T "dash.no_accounts_admin"}} <a href="/admin/accounts/new">{{.T "acc.add"}}</a>{{else}}{{.T "dash.no_accounts_user"}}{{end}}</p>
+  {{end}}
+</section>
+
+<section aria-labelledby="runs-h">
+  <h2 id="runs-h">{{.T "dash.runs"}}</h2>
+  {{template "runs" .}}
+</section>
+{{end}}

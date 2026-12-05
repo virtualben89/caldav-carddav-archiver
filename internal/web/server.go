@@ -15,7 +15,12 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/virtualben89/caldav-carddav-archiver/internal/auth"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/i18n"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
 //go:embed templates/*.html
@@ -23,6 +28,19 @@ var templateFS embed.FS
 
 //go:embed static
 var staticFS embed.FS
+
+// Syncer is the part of syncer.Syncer the UI needs.
+type Syncer interface {
+	Client(acc store.Account, srv store.Server) (*dav.Client, error)
+	Running(ctx context.Context, accountID int64) (bool, error)
+}
+
+// Scheduler is the part of scheduler.Scheduler the UI needs.
+type Scheduler interface {
+	Trigger(accountID int64) bool
+	Active(accountID int64) bool
+	Status() scheduler.Status
+}
 
 // Options configures the server.
 type Options struct {
@@ -32,14 +50,36 @@ type Options struct {
 	TrustedProxies []netip.Prefix
 	// Ready reports readiness (e.g. DB ping); nil means always ready.
 	Ready func(context.Context) error
+
+	// Store and Box enable the web UI; without them only a landing page is served.
+	Store     *store.Store
+	Box       *secrets.Box
+	Syncer    Syncer
+	Scheduler Scheduler // nil: no "sync now"
+
+	BaseURL      string
+	CookieSecure bool
+	IdleTimeout  time.Duration
+	MaxAge       time.Duration
+	InstanceName string
+	SyncInterval time.Duration
+	Location     *time.Location // timezone for displayed timestamps, default UTC
 }
 
 // Server is the HTTP application.
 type Server struct {
-	opts    Options
-	catalog i18n.Catalog
-	tmpl    *template.Template
-	handler http.Handler
+	opts       Options
+	catalog    i18n.Catalog
+	pages      map[string]*template.Template
+	staticHash map[string]string
+	st         *store.Store
+	handler    http.Handler
+
+	ipLimit   *auth.Limiter
+	userLimit *auth.Limiter
+	// onMissing is called for a missing translation key (tests make it fatal).
+	onMissing func(lang, key string)
+	now       func() time.Time // TOTP clock (tests advance it)
 }
 
 // New builds the server and its handler chain.
@@ -48,32 +88,112 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := template.ParseFS(templateFS, "templates/*.html")
-	if err != nil {
-		return nil, err
-	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
-	s := &Server{opts: o, catalog: cat, tmpl: tmpl}
+	if o.IdleTimeout <= 0 {
+		o.IdleTimeout = 2 * time.Hour
+	}
+	if o.MaxAge <= 0 {
+		o.MaxAge = 24 * time.Hour
+	}
+	if o.InstanceName == "" {
+		o.InstanceName = "caldav-carddav-archiver"
+	}
+	if o.Location == nil {
+		o.Location = time.UTC
+	}
+	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now}
+	s.onMissing = func(lang, key string) { o.Logger.Warn("missing translation", "lang", lang, "key", key) }
 
 	static, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		return nil, err
 	}
+	if err := s.hashStatic(static); err != nil {
+		return nil, err
+	}
+	if err := s.loadTemplates(); err != nil {
+		return nil, err
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
-	mux.HandleFunc("GET /{$}", s.landing)
-
-	s.handler = chain(mux,
-		s.recoverer,
-		s.requestID,
-		s.securityHeaders,
-		s.accessLog,
-	)
+	mux.Handle("GET /static/", s.staticHandler(static))
+	if o.Store == nil || o.Box == nil {
+		mux.HandleFunc("GET /{$}", s.landing)
+		mux.HandleFunc("/", s.notFound)
+		s.handler = chain(mux, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
+		return s, nil
+	}
+	s.routes(mux)
+	s.handler = chain(mux, s.csrf, s.loadSession, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
 	return s, nil
+}
+
+func (s *Server) routes(mux *http.ServeMux) {
+	h := func(pattern string, lv level, fn authedHandler) { mux.Handle(pattern, s.need(lv, fn)) }
+
+	mux.HandleFunc("GET /login", s.loginForm)
+	mux.HandleFunc("POST /login", s.loginSubmit)
+	mux.HandleFunc("POST /logout", s.logout)
+	h("GET /login/2fa", lvPending, s.totpForm)
+	h("POST /login/2fa", lvPending, s.totpSubmit)
+	h("GET /setup/2fa", lvSetup, s.enrollForm)
+	h("POST /setup/2fa", lvSetup, s.enrollSubmit)
+	h("GET /password", lvSetup, s.passwordForm)
+	h("POST /password", lvSetup, s.passwordSubmit)
+
+	h("GET /{$}", lvUser, s.dashboard)
+	h("GET /archive", lvUser, s.archiveAccounts)
+	h("GET /archive/accounts/{id}", lvUser, s.archiveAccount)
+	h("GET /archive/collections/{id}", lvUser, s.archiveCollection)
+	h("GET /archive/items/{id}", lvUser, s.archiveItem)
+	h("GET /archive/versions/{id}/download", lvUser, s.downloadVersion)
+
+	h("GET /profile", lvUser, s.profile)
+	h("POST /profile/language", lvUser, s.profileLanguage)
+	h("POST /profile/2fa/disable", lvUser, s.profileDisable2FA)
+	h("POST /profile/recovery-codes", lvUser, s.profileRecoveryCodes)
+	h("POST /profile/sessions/revoke", lvUser, s.profileRevokeSession)
+
+	h("GET /admin/servers", lvAdmin, s.adminServers)
+	h("GET /admin/servers/new", lvAdmin, s.adminServerForm)
+	h("POST /admin/servers/new", lvAdmin, s.adminServerSave)
+	h("GET /admin/servers/{id}", lvAdmin, s.adminServerForm)
+	h("POST /admin/servers/{id}", lvAdmin, s.adminServerSave)
+	h("POST /admin/servers/{id}/delete", lvAdmin, s.adminServerDelete)
+
+	h("GET /admin/accounts", lvAdmin, s.adminAccounts)
+	h("GET /admin/accounts/new", lvAdmin, s.adminAccountNew)
+	h("POST /admin/accounts/new", lvAdmin, s.adminAccountCreate)
+	h("GET /admin/accounts/{id}", lvAdmin, s.adminAccount)
+	h("POST /admin/accounts/{id}", lvAdmin, s.adminAccountUpdate)
+	h("POST /admin/accounts/{id}/secret", lvAdmin, s.adminAccountSecret)
+	h("POST /admin/accounts/{id}/enable", lvAdmin, s.adminAccountEnable)
+	h("POST /admin/accounts/{id}/disable", lvAdmin, s.adminAccountEnable)
+	h("POST /admin/accounts/{id}/test", lvAdmin, s.adminAccountTest)
+	h("POST /admin/accounts/{id}/sync", lvAdmin, s.adminAccountSync)
+	h("GET /admin/accounts/{id}/status", lvAdmin, s.adminAccountStatus)
+	h("POST /admin/accounts/{id}/access", lvAdmin, s.adminAccountAccess)
+
+	h("GET /admin/users", lvAdmin, s.adminUsers)
+	h("GET /admin/users/new", lvAdmin, s.adminUserNew)
+	h("POST /admin/users/new", lvAdmin, s.adminUserCreate)
+	h("GET /admin/users/{id}", lvAdmin, s.adminUser)
+	h("POST /admin/users/{id}", lvAdmin, s.adminUserUpdate)
+	h("POST /admin/users/{id}/password", lvAdmin, s.adminUserPassword)
+	h("POST /admin/users/{id}/disable", lvAdmin, s.adminUserDisable)
+	h("POST /admin/users/{id}/enable", lvAdmin, s.adminUserDisable)
+	h("POST /admin/users/{id}/reset-2fa", lvAdmin, s.adminUserReset2FA)
+	h("POST /admin/users/{id}/delete", lvAdmin, s.adminUserDelete)
+	h("POST /admin/users/{id}/access", lvAdmin, s.adminUserAccess)
+
+	h("GET /admin/settings", lvAdmin, s.adminSettings)
+	h("POST /admin/settings", lvAdmin, s.adminSettingsSave)
+
+	mux.HandleFunc("/", s.notFound)
 }
 
 // Handler returns the root handler (useful for tests).
@@ -90,6 +210,9 @@ func (s *Server) Run(ctx context.Context) error {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 16,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	if s.st != nil {
+		go s.cleanupSessions(ctx)
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -112,6 +235,23 @@ func (s *Server) Run(ctx context.Context) error {
 	return nil
 }
 
+func (s *Server) cleanupSessions(ctx context.Context) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		if n, err := s.st.DeleteExpiredSessions(ctx, s.opts.IdleTimeout); err != nil && ctx.Err() == nil {
+			s.opts.Logger.Warn("session cleanup failed", "err", err)
+		} else if n > 0 {
+			s.opts.Logger.Debug("expired sessions removed", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok\n"))
@@ -132,18 +272,7 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
+// landing is shown when the database or master key is not configured.
 func (s *Server) landing(w http.ResponseWriter, r *http.Request) {
-	lang := i18n.Match(r.Header.Get("Accept-Language"))
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Add("Vary", "Accept-Language")
-	data := map[string]string{
-		"Lang":    lang,
-		"Name":    s.catalog.T(lang, "app.name"),
-		"Title":   s.catalog.T(lang, "landing.title"),
-		"Text":    s.catalog.T(lang, "landing.text"),
-		"Version": s.opts.Version,
-	}
-	if err := s.tmpl.ExecuteTemplate(w, "landing.html", data); err != nil {
-		s.opts.Logger.Error("render", "err", err)
-	}
+	s.render(w, r, http.StatusOK, "landing", s.page(r, "landing.title", nil))
 }

@@ -1,0 +1,91 @@
+{{define "content"}}{{$it := .Data.Item}}{{$v := .Data.Shown}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/archive">{{.T "nav.archive"}}</a> ›
+  <a href="/archive/accounts/{{$it.AccountID}}">{{$it.AccountEmail}}</a> ›
+  <a href="/archive/collections/{{$it.CollectionID}}">{{or $it.CollectionName (.T "col.unnamed")}}</a> ›
+  <span aria-current="page">{{or $it.Title (.T "items.untitled")}}</span></nav>
+<h1>{{or $it.Title (.T "items.untitled")}} {{if $it.DeletedAt}}<span class="badge st-failed">{{.T "items.deleted_since"}} {{$.Time $it.DeletedAt}}</span>{{end}}</h1>
+
+<dl class="facts">
+  <div><dt>{{.T "items.kind"}}</dt><dd>{{.T (printf "kind.%s" $it.Kind)}}</dd></div>
+  <div><dt>UID</dt><dd><code class="wrap-any">{{$it.UID}}</code></dd></div>
+  <div><dt>{{.T "items.first_seen"}}</dt><dd>{{$.Time $it.FirstSeenAt}}</dd></div>
+  <div><dt>{{.T "items.last_seen"}}</dt><dd>{{$.Time $it.LastSeenAt}}</dd></div>
+  <div><dt>{{.T "count.versions"}}</dt><dd>{{$it.Versions}}</dd></div>
+</dl>
+
+{{if $v.ID}}
+<section class="card" aria-labelledby="fields-h">
+  <h2 id="fields-h">{{.T "items.fields_of" $v.No}}</h2>
+  <dl class="fields">
+    {{with $v.Summary}}<dt>{{$.T "f.summary"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.Start}}<dt>{{$.T "f.start"}}</dt><dd>{{$.Date .}}</dd>{{end}}
+    {{with $v.End}}<dt>{{$.T "f.end"}}</dt><dd>{{$.Date .}}</dd>{{end}}
+    {{with $v.Due}}<dt>{{$.T "f.due"}}</dt><dd>{{$.Date .}}</dd>{{end}}
+    {{with $v.Location}}<dt>{{$.T "f.location"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.Status}}<dt>{{$.T "f.status"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.RRule}}<dt>{{$.T "f.rrule"}}</dt><dd><code>{{.}}</code></dd>{{end}}
+    {{with $v.Organizer}}<dt>{{$.T "f.organizer"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.Attendees}}<dt>{{$.T "f.attendees"}}</dt><dd>{{join . ", "}}</dd>{{end}}
+    {{with $v.FN}}<dt>{{$.T "f.fn"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.Org}}<dt>{{$.T "f.org"}}</dt><dd>{{.}}</dd>{{end}}
+    {{with $v.Emails}}<dt>{{$.T "f.emails"}}</dt><dd>{{join . ", "}}</dd>{{end}}
+    {{with $v.Phones}}<dt>{{$.T "f.phones"}}</dt><dd>{{join . ", "}}</dd>{{end}}
+    {{with $v.Categories}}<dt>{{$.T "f.categories"}}</dt><dd>{{join . ", "}}</dd>{{end}}
+    {{with $v.Description}}<dt>{{$.T "f.description"}}</dt><dd class="prewrap">{{.}}</dd>{{end}}
+  </dl>
+</section>
+{{end}}
+
+<section aria-labelledby="versions-h">
+  <h2 id="versions-h">{{.T "items.history"}}</h2>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "items.history"}}"><table>
+    <thead><tr>
+      <th scope="col">{{.T "items.version"}}</th><th scope="col">{{.T "items.fetched"}}</th><th scope="col">{{.T "f.summary"}}</th>
+      <th scope="col" class="num">{{.T "items.size"}}</th><th scope="col">SHA-256</th><th scope="col">{{.T "items.actions"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range .Data.Versions}}
+      <tr{{if eq .ID $v.ID}} class="selected"{{end}}>
+        <td>v{{.No}}{{if eq .ID $it.CurrentVersionID}} <span class="badge st-success">{{$.T "items.current"}}</span>{{end}}</td>
+        <td>{{$.Time .FetchedAt}}</td><td>{{or (short (or .Summary .FN) 60) $.Dash}}</td>
+        <td class="num">{{.Size}}</td><td><code title="{{hex .SHA256}}">{{short (hex .SHA256) 12}}</code></td>
+        <td class="actions">
+          <a href="/archive/items/{{$it.ID}}?v={{.ID}}#raw"{{if eq .ID $v.ID}} aria-current="true"{{end}}>{{$.T "items.view_raw"}}</a>
+          <a href="/archive/versions/{{.ID}}/download" download>{{$.T "items.download"}}</a>
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+
+  {{if gt (len .Data.Versions) 1}}
+  <form method="get" action="/archive/items/{{$it.ID}}" class="filters" aria-label="{{.T "items.compare"}}">
+    <div>
+      <label for="a">{{.T "items.diff_from"}}</label>
+      <select id="a" name="a">{{range .Data.Versions}}<option value="{{.ID}}"{{if $.Data.DiffA}}{{if eq .ID $.Data.DiffA.ID}} selected{{end}}{{end}}>v{{.No}} – {{$.TimeText .FetchedAt}}</option>{{end}}</select>
+    </div>
+    <div>
+      <label for="b">{{.T "items.diff_to"}}</label>
+      <select id="b" name="b">{{range .Data.Versions}}<option value="{{.ID}}"{{if $.Data.DiffB}}{{if eq .ID $.Data.DiffB.ID}} selected{{end}}{{end}}>v{{.No}} – {{$.TimeText .FetchedAt}}</option>{{end}}</select>
+    </div>
+    <div><button class="btn" type="submit">{{.T "items.compare"}}</button></div>
+  </form>
+  {{end}}
+</section>
+
+{{if .Data.DiffA}}
+<section aria-labelledby="diff-h">
+  <h2 id="diff-h">{{.T "items.diff_title" .Data.DiffA.No .Data.DiffB.No}}</h2>
+  <pre class="diff">{{range .Data.Diff}}<span class="d{{if eq .Op "+"}} add{{else if eq .Op "-"}} del{{end}}">{{.Op}} {{.Text}}</span>{{end}}</pre>
+</section>
+{{end}}
+
+{{if $v.ID}}
+<section aria-labelledby="raw-h" id="raw">
+  <h2 id="raw-h">{{.T "items.raw_of" $v.No}}</h2>
+  <p class="muted small">{{.T "items.fetched"}} {{$.Time $v.FetchedAt}} · ETag <code>{{$v.ETag}}</code> · SHA-256 <code class="hash">{{hex $v.SHA256}}</code> ·
+    <a href="/archive/versions/{{$v.ID}}/download" download>{{.T "items.download"}}</a></p>
+  <pre class="raw">{{$v.Raw}}</pre>
+</section>
+{{end}}
+{{end}}

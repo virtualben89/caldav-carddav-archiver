@@ -1,0 +1,37 @@
+{{define "content"}}{{$s := .Data.Server}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/servers">{{.T "nav.servers"}}</a> › <span aria-current="page">{{if $s.ID}}{{$s.Name}}{{else}}{{.T "srv.add"}}{{end}}</span></nav>
+<h1>{{if $s.ID}}{{$s.Name}}{{else}}{{.T "srv.add"}}{{end}}</h1>
+<form method="post" action="{{if $s.ID}}/admin/servers/{{$s.ID}}{{else}}/admin/servers/new{{end}}" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <label for="name">{{.T "srv.name"}}</label>
+  <input id="name" name="name" required maxlength="100" value="{{$s.Name}}">
+  <label for="kind">{{.T "srv.kind"}}</label>
+  <select id="kind" name="kind">
+    {{range $k := (list "generic" "stalwart" "mailcow")}}<option value="{{$k}}"{{if eq $k $s.Kind}} selected{{end}}>{{$.T (printf "srv.kind_%s" $k)}}</option>{{end}}
+  </select>
+  <label for="base_url">{{.T "srv.url"}}</label>
+  <input id="base_url" name="base_url" type="url" required maxlength="2000" value="{{$s.BaseURL}}" placeholder="https://mail.example.com" aria-describedby="url-hint">
+  <p id="url-hint" class="hint">{{.T "srv.url_hint"}}</p>
+  <div class="check">
+    <input id="tls_skip_verify" name="tls_skip_verify" type="checkbox" value="1"{{if $s.TLSSkipVerify}} checked{{end}} aria-describedby="tls-warn">
+    <label for="tls_skip_verify">{{.T "srv.tls_skip_label"}}</label>
+  </div>
+  <p id="tls-warn" class="notice warn">{{.T "srv.tls_skip_warning"}}</p>
+  <label for="ca_pem">{{.T "srv.ca_pem"}}</label>
+  <textarea id="ca_pem" name="ca_pem" rows="6" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----">{{$s.CAPEM}}</textarea>
+  <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+</form>
+{{if $s.ID}}
+<section class="card danger-zone">
+  <h2>{{.T "form.danger"}}</h2>
+  {{if eq .Data.Accounts 0}}
+  <form method="post" action="/admin/servers/{{$s.ID}}/delete">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn danger" type="submit">{{.T "srv.delete"}}</button>
+  </form>
+  {{else}}
+  <p class="muted">{{.T "srv.delete_blocked" .Data.Accounts}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

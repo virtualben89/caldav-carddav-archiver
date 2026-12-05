@@ -8,7 +8,7 @@ A one-way **CalDAV/CardDAV archive**: it periodically pulls calendars, tasks and
 
 ## Status
 
-**Early development, milestone M1 (sync engine, no web UI yet).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion marking, a scheduler in `serve`, and CLI commands to manage servers/accounts and sync. Archive contents can only be inspected in the database so far. Not ready for production data.
+**Early development, milestone M2 (web UI).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion marking, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, and an archive browser with version history, raw view, diff and download. Not yet: search and ZIP export (M3), provider import (M4). Not ready for production data.
 
 ## Roadmap
 
@@ -40,7 +40,21 @@ curl http://127.0.0.1:8080/healthz
 
 The app listens on `127.0.0.1:8080` only; put a reverse proxy in front (see `compose.traefik.example.yaml`). The database is on an internal network and not published. Migrations run automatically on start.
 
-### Archive an account (CLI)
+### First admin
+
+The first administrator can only be created on the command line; the password is read from stdin or a hidden prompt, never from a flag:
+
+```sh
+docker compose exec app /archiver user create-admin --username admin --email admin@example.com
+```
+
+Then open the web UI and sign in. Admins must set up TOTP (authenticator app) right after the first password login; ten single-use recovery codes are shown once. Further users are created in the UI (Users): admins see everything, users only the archive accounts assigned to them (read-only). A global setting can require 2FA for all users.
+
+Recovery from the CLI (all audited): `user list`, `user reset-password --username U`, `user reset-2fa --username U`, `user disable|enable --username U` (`enable` also clears a login lockout).
+
+### Archive an account
+
+In the web UI: Servers → Add server, then Accounts → Add account (the DAV password is stored encrypted and can only be replaced, never shown), "Test connection", "Sync now". The same is possible on the CLI:
 
 ```sh
 arch() { docker compose exec -T app /archiver "$@"; }
@@ -75,12 +89,20 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | `ARCHIVER_DAV_MAX_RESOURCE_MIB` | `10` | Max size of one event/task/contact |
 | `ARCHIVER_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `ARCHIVER_TRUSTED_PROXIES` | – | Comma-separated CIDRs whose `X-Forwarded-*` headers are trusted |
-| `ARCHIVER_BASE_URL` | – | Public URL, e.g. `https://archive.example.com` |
+| `ARCHIVER_BASE_URL` | – | Public URL, e.g. `https://archive.example.com`. Also used for the CSRF origin check and, when https, for secure cookies |
+| `ARCHIVER_COOKIE_SECURE` | `auto` | `auto` (secure cookies when `ARCHIVER_BASE_URL` is https), `true` or `false` |
+| `ARCHIVER_SESSION_IDLE_TIMEOUT` | `2h` | Web session ends after this much inactivity (≥ 5m) |
+| `ARCHIVER_SESSION_MAX_AGE` | `24h` | Absolute web session lifetime (≥ 5m) |
+| `ARCHIVER_INSTANCE_NAME` | `caldav-carddav-archiver` | Shown in the UI and used as TOTP issuer |
+| `ARCHIVER_TIMEZONE` | `UTC` | IANA zone (e.g. `Europe/Berlin`) in which the UI shows timestamps; stored times stay UTC. Invalid names fail at startup |
+
+The web UI needs both `ARCHIVER_DATABASE_URL` and `ARCHIVER_MASTER_KEY`; without them only a "not configured" page is served.
 
 ## Security notes
 
 - Distroless nonroot image, read-only root filesystem, all capabilities dropped, `no-new-privileges`.
 - Strict CSP without inline script/style, no third-party assets; HSTS only behind TLS.
+- Web login: Argon2id password hashes, TOTP (mandatory for admins) with single-use recovery codes, server-side sessions (`HttpOnly`, `SameSite=Strict`, idle + absolute timeout, new session id on login and after 2FA), CSRF tokens plus same-origin checks, login throttling per IP and username plus account lockout. Every archive query is scoped to the accounts a user may see.
 - Secrets only via environment or `_FILE`, never logged. DAV credentials are stored AES-256-GCM encrypted.
 - The DAV client only talks to the configured server origin (no cross-host redirects), verifies TLS by default and caps response sizes and XML depth.
 - Archive safety: nothing is ever hard-deleted; mass deletions and vanished collections are held back by a guard (see [docs/architecture.md](docs/architecture.md)).
