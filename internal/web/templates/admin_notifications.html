@@ -1,0 +1,46 @@
+{{define "content"}}{{$d := .Data}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/settings">{{.T "nav.settings"}}</a> › <span aria-current="page">{{.T "notify.title"}}</span></nav>
+<div class="titlebar"><h1>{{.T "notify.title"}}</h1>
+  <div class="btn-group">{{range $k := (list "smtp" "gotify" "ntfy" "webhook")}}<a class="btn" href="/admin/notifications/new?kind={{$k}}">{{$.T "notify.add"}} {{$.T (printf "notify.kind_%s" $k)}}</a>{{end}}</div>
+</div>
+<p class="muted">{{.T "notify.intro"}}</p>
+{{if $d.Channels}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "notify.channels"}}"><table>
+  <thead><tr>
+    <th scope="col">{{.T "srv.name"}}</th><th scope="col">{{.T "srv.kind"}}</th><th scope="col">{{.T "notify.min_severity"}}</th>
+    <th scope="col" class="num">{{.T "notify.events"}}</th><th scope="col">{{.T "notify.last_delivery"}}</th><th scope="col" class="num">{{.T "notify.pending"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $d.Channels}}
+    <tr>
+      <td><a href="/admin/notifications/{{.ID}}">{{.Name}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+      <td>{{$.T (printf "notify.kind_%s" .Kind)}}</td>
+      <td>{{$.T (printf "sev.%s" .MinSeverity)}}</td>
+      <td class="num">{{len .Events}}</td>
+      <td>{{if .LastStatus}}<span class="badge {{if eq .LastStatus "sent"}}st-success{{else}}st-failed{{end}}">{{$.T (printf "delivery.%s" .LastStatus)}}</span> {{$.Time .LastAt}}
+        {{with .LastError}}<div class="error-text small">{{short . 160}}</div>{{end}}{{else}}{{$.Dash}}{{end}}</td>
+      <td class="num">{{.Pending}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}
+<p class="empty">{{.T "notify.none"}}</p>
+{{end}}
+
+<section class="card" aria-labelledby="ns-h">
+  <h2 id="ns-h">{{.T "notify.settings"}}</h2>
+  <form method="post" action="/admin/notifications/settings" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <label for="language">{{.T "notify.language"}}</label>
+    <select id="language" name="language">
+      <option value="en"{{if eq $d.Language "en"}} selected{{end}} lang="en">English</option>
+      <option value="de"{{if eq $d.Language "de"}} selected{{end}} lang="de">Deutsch</option>
+    </select>
+    <label for="threshold">{{.T "notify.threshold"}}</label>
+    <input id="threshold" name="threshold" type="number" min="1" max="100" value="{{$d.Threshold}}" aria-describedby="th-hint">
+    <p id="th-hint" class="hint">{{.T "notify.threshold_hint"}}</p>
+    <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+{{end}}

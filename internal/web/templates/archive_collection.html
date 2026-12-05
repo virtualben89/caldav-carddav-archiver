@@ -13,6 +13,15 @@
   <a href="/search?account={{$c.AccountID}}&amp;collection={{$c.ID}}">{{.T "search.in_collection"}}</a>
 </div>
 
+{{if .Data.Deletions}}
+<details class="card">
+  <summary>{{.TN "col.history" (len .Data.Deletions)}}</summary>
+  <ul class="plain">
+  {{range .Data.Deletions}}<li>{{$.T "col.missing_from"}} {{$.Time .DeletedAt}} {{if .RestoredAt}}{{$.T "col.missing_until"}} {{$.Time .RestoredAt}}{{else}}<span class="badge st-failed">{{$.T "col.still_missing"}}</span>{{end}}</li>{{end}}
+  </ul>
+</details>
+{{end}}
+
 <form method="get" action="/archive/collections/{{$c.ID}}" class="filters" role="search">
   <div>
     <label for="q">{{.T "items.filter_title"}}</label>

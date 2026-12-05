@@ -1,19 +1,28 @@
-{{define "content"}}
+{{define "content"}}{{$d := .Data}}
 <div class="titlebar"><h1>{{.T "nav.accounts"}}</h1><div><a class="btn primary" href="/admin/import">{{.T "import.title"}}</a> <a class="btn" href="/admin/accounts/new">{{.T "acc.add"}}</a></div></div>
-{{if .Data}}
+{{if $d.Accounts}}
+<form method="post" action="/admin/accounts/retest" class="actions">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <button class="btn" type="submit">{{.T "retest.all_failed"}}</button>
+  <div class="check"><input id="enable" name="enable" type="checkbox" value="1" checked><label for="enable">{{.T "retest.enable"}}</label></div>
+</form>
+{{if $d.Retested}}{{template "retest_results" .}}{{end}}
 <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "nav.accounts"}}"><table>
   <thead><tr>
     <th scope="col">{{.T "acc.email"}}</th><th scope="col">{{.T "acc.server"}}</th><th scope="col">{{.T "acc.auth_mode"}}</th>
     <th scope="col">{{.T "acc.interval"}}</th><th scope="col">{{.T "acc.status"}}</th><th scope="col">{{.T "acc.last_sync"}}</th>
+    <th scope="col">{{.T "sync.next"}}</th>
   </tr></thead>
   <tbody>
-  {{range .Data}}
+  {{range $d.Accounts}}
     <tr>
-      <td><a href="/admin/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}</td>
+      <td><a href="/admin/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}
+        {{if .Guards}} <a class="badge st-partial" href="/admin/guards">{{$.TN "guards.badge" .Guards}}</a>{{end}}</td>
       <td>{{.ServerName}}</td><td>{{$.T (printf "mode.%s" .AuthMode)}}</td>
       <td>{{or (dur .SyncInterval) ($.T "acc.interval_default")}}</td>
-      <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
+      <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span>{{if .Failures}} <span class="small muted">{{$.TN "sync.failures" .Failures}}</span>{{end}}</td>
       <td>{{$.Time .LastSyncAt}}</td>
+      <td>{{$.NextSync .}}</td>
     </tr>
   {{end}}
   </tbody>

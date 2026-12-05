@@ -210,3 +210,20 @@ ol.codes li { margin: .2rem 0; }
   .footer { flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* M5: health summary, notification channel form, audit log */
+ul.health { list-style: none; padding: 0; margin: 0 0 .5rem; display: grid; gap: .35rem; }
+ul.health li { padding: .4rem .7rem; border-radius: 6px; border-left: 4px solid var(--border); background: var(--bg); }
+ul.health li.good { border-left-color: var(--ok); }
+ul.health li.warn { border-left-color: var(--warn); }
+ul.health li.bad { border-left-color: var(--err); }
+.card h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
+.chan-form fieldset { border-top: 1px solid var(--border); padding-top: .6rem; margin-top: .6rem; }
+.chan-form legend { font-weight: 650; }
+/* Show only the fields of the selected kind (CSS only; without :has every field stays visible). */
+.chan-form:has(#kind option[value="smtp"]:checked) .kf:not(.k-smtp),
+.chan-form:has(#kind option[value="gotify"]:checked) .kf:not(.k-gotify),
+.chan-form:has(#kind option[value="ntfy"]:checked) .kf:not(.k-ntfy),
+.chan-form:has(#kind option[value="webhook"]:checked) .kf:not(.k-webhook) { display: none; }
+table.audit pre.raw { max-width: 32rem; max-height: 20rem; overflow: auto; margin: .3rem 0 0; }
+details > summary { cursor: pointer; }

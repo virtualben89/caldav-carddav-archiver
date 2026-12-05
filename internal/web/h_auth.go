@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/auth"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
@@ -23,6 +24,16 @@ const (
 func (s *Server) audit(ctx context.Context, actor, action, targetType, targetID string, details map[string]any) {
 	if err := store.Audit(context.WithoutCancel(ctx), s.st.Pool, actor, action, targetType, targetID, details); err != nil {
 		s.opts.Logger.Error("audit log write failed", "action", action, "err", err)
+	}
+}
+
+// notifyLockout queues the "login lockout" notification (rate limited to
+// one per user and lockout period).
+func (s *Server) notifyLockout(ctx context.Context, u store.User, ip string) {
+	if _, err := s.st.Emit(context.WithoutCancel(ctx), store.Event{Kind: store.EvLoginLockout, Severity: "warning",
+		Open: "lockout:user:" + itoa(u.ID), OpenFor: lockoutDuration,
+		Params: map[string]any{"user_id": u.ID, "username": u.Username, "ip": ip}}); err != nil {
+		s.opts.Logger.Error("queueing lockout notification failed", "err", err)
 	}
 }
 
@@ -105,9 +116,13 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		case !ok:
 			reason = "bad_password"
 			if !locked {
-				if _, err := s.st.RecordLoginFailure(ctx, u.ID, lockoutFailures, lockoutDuration); err != nil {
+				nowLocked, err := s.st.RecordLoginFailure(ctx, u.ID, lockoutFailures, lockoutDuration)
+				if err != nil {
 					s.serverError(w, r, err)
 					return
+				}
+				if nowLocked {
+					s.notifyLockout(ctx, u, ip)
 				}
 			}
 		case locked:
@@ -121,6 +136,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if reason != "" {
+		metrics.LoginFailures.Inc()
 		s.ipLimit.Fail(ip)
 		s.userLimit.Fail(userKey)
 		tid := ""
@@ -204,6 +220,7 @@ func (s *Server) totpSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 		}
 	}
 	if !ok {
+		metrics.LoginFailures.Inc()
 		s.ipLimit.Fail(ip)
 		s.userLimit.Fail(userKey)
 		nowLocked := locked
@@ -212,6 +229,9 @@ func (s *Server) totpSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 			if nowLocked, err = s.st.RecordLoginFailure(ctx, u.ID, lockoutFailures, lockoutDuration); err != nil {
 				s.serverError(w, r, err)
 				return
+			}
+			if nowLocked {
+				s.notifyLockout(ctx, *u, ip)
 			}
 		}
 		s.audit(ctx, u.Actor(), "login.failure", "user", itoa(u.ID), map[string]any{"ip": ip, "reason": "second_factor", "method": method})

@@ -28,6 +28,7 @@ type dashboardData struct {
 	Accounts  []store.AccountView
 	Runs      []store.RunView
 	Scheduler *scheduler.Status // admins only; nil if the scheduler is off
+	Health    *healthData       // admins only
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, a *Auth) {
@@ -46,6 +47,12 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, a *Auth) {
 	if a.User.IsAdmin() && s.opts.Scheduler != nil {
 		st := s.opts.Scheduler.Status()
 		d.Scheduler = &st
+	}
+	if a.User.IsAdmin() {
+		if d.Health, err = s.health(r.Context(), accs); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
 	}
 	s.render(w, r, http.StatusOK, "dashboard", s.page(r, "nav.dashboard", d))
 }
@@ -92,6 +99,7 @@ type archiveCollectionData struct {
 	Pages      int
 	PrevURL    string
 	NextURL    string
+	Deletions  []store.CollectionDeletion
 }
 
 func (s *Server) archiveCollection(w http.ResponseWriter, r *http.Request, a *Auth) {
@@ -116,6 +124,10 @@ func (s *Server) archiveCollection(w http.ResponseWriter, r *http.Request, a *Au
 		Kind: d.Kind, IncludeDeleted: d.Deleted, Title: d.Title, Offset: (d.Page - 1) * itemsPerPage, Limit: itemsPerPage,
 	})
 	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	if d.Deletions, err = s.st.VisibleCollectionDeletions(r.Context(), v, col.ID); err != nil {
 		s.serverError(w, r, err)
 		return
 	}

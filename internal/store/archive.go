@@ -24,6 +24,8 @@ type StoredCollection struct {
 	Deleted   bool
 	// LastFullSyncAt is zero until a full reconciliation completed.
 	LastFullSyncAt time.Time
+	// Kept are hrefs an admin chose to keep despite their absence (guard "keep").
+	Kept []string
 }
 
 // RemoteCollection carries the server properties to persist.
@@ -34,7 +36,7 @@ type RemoteCollection struct {
 
 // Collections returns all archived collections of an account.
 func (s *Store) Collections(ctx context.Context, accountID int64) ([]StoredCollection, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, kind, href, sync_token, ctag, deleted_at IS NOT NULL, last_full_sync_at
+	rows, err := s.Pool.Query(ctx, `SELECT id, kind, href, sync_token, ctag, deleted_at IS NOT NULL, last_full_sync_at, guard_kept
 		FROM collections WHERE account_id=$1 ORDER BY id`, accountID)
 	if err != nil {
 		return nil, err
@@ -42,7 +44,7 @@ func (s *Store) Collections(ctx context.Context, accountID int64) ([]StoredColle
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (StoredCollection, error) {
 		var c StoredCollection
 		var last *time.Time
-		err := r.Scan(&c.ID, &c.Kind, &c.Href, &c.SyncToken, &c.CTag, &c.Deleted, &last)
+		err := r.Scan(&c.ID, &c.Kind, &c.Href, &c.SyncToken, &c.CTag, &c.Deleted, &last, &c.Kept)
 		if last != nil {
 			c.LastFullSyncAt = *last
 		}
@@ -51,19 +53,27 @@ func (s *Store) Collections(ctx context.Context, accountID int64) ([]StoredColle
 }
 
 // UpsertCollection records a collection seen on the server (clearing a
-// previous deletion mark). Sync state is NOT touched here; see SetCollectionState.
+// previous deletion mark and closing its deletion interval). Sync state is
+// NOT touched here; see SetCollectionState.
 func (s *Store) UpsertCollection(ctx context.Context, accountID int64, c RemoteCollection) (int64, error) {
 	comps := c.Components
 	if comps == nil {
 		comps = []string{}
 	}
 	var id int64
-	err := s.Pool.QueryRow(ctx, `INSERT INTO collections (account_id, kind, href, display_name, description, color, components)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (account_id, href) DO UPDATE SET kind=EXCLUDED.kind, display_name=EXCLUDED.display_name,
-			description=EXCLUDED.description, color=EXCLUDED.color, components=EXCLUDED.components,
-			deleted_at=NULL, last_seen_at=now()
-		RETURNING id`, accountID, c.Kind, c.Href, c.DisplayName, c.Description, c.Color, comps).Scan(&id)
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `INSERT INTO collections (account_id, kind, href, display_name, description, color, components)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (account_id, href) DO UPDATE SET kind=EXCLUDED.kind, display_name=EXCLUDED.display_name,
+				description=EXCLUDED.description, color=EXCLUDED.color, components=EXCLUDED.components,
+				deleted_at=NULL, last_seen_at=now()
+			RETURNING id`, accountID, c.Kind, c.Href, c.DisplayName, c.Description, c.Color, comps).Scan(&id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE collection_deletions SET restored_at=now() WHERE collection_id=$1 AND restored_at IS NULL`, id)
+		return err
+	})
 	return id, err
 }
 
@@ -78,7 +88,9 @@ func (s *Store) SetCollectionState(ctx context.Context, id int64, syncToken, cta
 // MarkCollectionsDeleted sets deleted_at on the given collections (and only
 // on them; their items keep their own state).
 func (s *Store) MarkCollectionsDeleted(ctx context.Context, ids []int64) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE collections SET deleted_at=now() WHERE id = ANY($1) AND deleted_at IS NULL`, ids)
+	_, err := s.Pool.Exec(ctx, `WITH d AS (UPDATE collections SET deleted_at=now() WHERE id = ANY($1) AND deleted_at IS NULL
+			RETURNING id)
+		INSERT INTO collection_deletions (collection_id, deleted_at) SELECT id, now() FROM d`, ids)
 	return err
 }
 
@@ -257,19 +269,22 @@ func (s *Store) StartRun(ctx context.Context, accountID int64) (int64, error) {
 	return id, err
 }
 
-// FinishRun closes a run and updates the account's last_* fields.
-func (s *Store) FinishRun(ctx context.Context, runID, accountID int64, status string, c RunCounts, errText string) error {
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+// FinishRun closes a run, updates the account's last_* fields and the
+// consecutive failure counter (failed: +1, otherwise reset) and returns it.
+func (s *Store) FinishRun(ctx context.Context, runID, accountID int64, status string, c RunCounts, errText string) (int, error) {
+	failures := 0
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE sync_runs SET finished_at=now(), status=$2, collections_seen=$3, items_new=$4,
 			items_changed=$5, items_deleted=$6, items_unchanged=$7, error=NULLIF($8,'') WHERE id=$1`,
 			runID, status, c.CollectionsSeen, c.New, c.Changed, c.Deleted, c.Unchanged, errText)
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE archive_accounts SET last_sync_at=now(), last_status=$2, last_error=NULLIF($3,'') WHERE id=$1`,
-			accountID, status, errText)
-		return err
+		return tx.QueryRow(ctx, `UPDATE archive_accounts SET last_sync_at=now(), last_status=$2, last_error=NULLIF($3,''),
+			consecutive_failures = CASE WHEN $2='failed' THEN consecutive_failures+1 ELSE 0 END WHERE id=$1
+			RETURNING consecutive_failures`, accountID, status, errText).Scan(&failures)
 	})
+	return failures, err
 }
 
 // Run is a sync run row.

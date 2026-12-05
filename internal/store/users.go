@@ -106,6 +106,11 @@ func (s *Store) CreateUser(ctx context.Context, actor string, u User) (int64, er
 		if err != nil {
 			return err
 		}
+		if u.Role == RoleAdmin {
+			if err := emitAdmin(ctx, tx, actor, id, u.Username); err != nil {
+				return err
+			}
+		}
 		return Audit(ctx, tx, actor, "user.create", "user", fmt.Sprint(id), map[string]any{"username": u.Username, "role": u.Role})
 	})
 	return id, err
@@ -155,17 +160,33 @@ func (s *Store) UpdateUser(ctx context.Context, actor string, u User) error {
 				return err
 			}
 		}
-		tag, err := tx.Exec(ctx, `UPDATE users SET email=NULLIF($2,''), display_name=$3, role=$4, language=NULLIF($5,''),
-			updated_at=now() WHERE id=$1`, u.ID, u.Email, u.DisplayName, u.Role, u.Language)
+		var oldRole, username string
+		err := tx.QueryRow(ctx, `SELECT role, username FROM users WHERE id=$1 FOR UPDATE`, u.ID).Scan(&oldRole, &username)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
+		if _, err := tx.Exec(ctx, `UPDATE users SET email=NULLIF($2,''), display_name=$3, role=$4, language=NULLIF($5,''),
+			updated_at=now() WHERE id=$1`, u.ID, u.Email, u.DisplayName, u.Role, u.Language); err != nil {
+			return err
+		}
+		if oldRole != RoleAdmin && u.Role == RoleAdmin {
+			if err := emitAdmin(ctx, tx, actor, u.ID, username); err != nil {
+				return err
+			}
 		}
 		return Audit(ctx, tx, actor, "user.update", "user", fmt.Sprint(u.ID),
 			map[string]any{"email": u.Email, "display_name": u.DisplayName, "role": u.Role, "language": u.Language})
 	})
+}
+
+// emitAdmin notifies that a user became admin (created or promoted).
+func emitAdmin(ctx context.Context, tx pgx.Tx, actor string, id int64, username string) error {
+	_, err := EmitTx(ctx, tx, Event{Kind: EvAdminCreated, Severity: "warning",
+		Params: map[string]any{"user_id": id, "username": username, "actor": actor}})
+	return err
 }
 
 // SetLanguage changes only the language preference ("" = browser).

@@ -4,6 +4,8 @@
   <h2 id="sec-h">{{.T "settings.security"}}</h2>
   <form method="post" action="/admin/settings" class="stack">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="retention_days" value="{{if .Data.RetentionDays}}{{.Data.RetentionDays}}{{end}}">
+    <input type="hidden" name="audit_retention_days" value="{{if .Data.AuditRetention}}{{.Data.AuditRetention}}{{end}}">
     <div class="check">
       <input id="require_2fa" name="require_2fa" type="checkbox" value="1"{{if .Data.Require2FA}} checked{{end}} aria-describedby="r2fa-hint">
       <label for="require_2fa">{{.T "settings.require_2fa"}}</label>
@@ -11,6 +13,25 @@
     <p id="r2fa-hint" class="hint">{{.T "settings.require_2fa_hint"}}</p>
     <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
   </form>
+</section>
+<section class="card" aria-labelledby="ret-h">
+  <h2 id="ret-h">{{.T "settings.retention"}}</h2>
+  <form method="post" action="/admin/settings" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="require_2fa" value="{{if .Data.Require2FA}}1{{end}}">
+    <label for="retention_days">{{.T "settings.retention_default"}}</label>
+    <input id="retention_days" name="retention_days" type="number" min="1" max="36500" value="{{if .Data.RetentionDays}}{{.Data.RetentionDays}}{{end}}" aria-describedby="rd-hint">
+    <p id="rd-hint" class="hint">{{.T "settings.retention_hint"}}</p>
+    <label for="audit_retention_days">{{.T "settings.audit_retention"}}</label>
+    <input id="audit_retention_days" name="audit_retention_days" type="number" min="1" max="36500" value="{{if .Data.AuditRetention}}{{.Data.AuditRetention}}{{end}}" aria-describedby="ar-hint">
+    <p id="ar-hint" class="hint">{{.T "settings.audit_retention_hint"}}</p>
+    <div><button class="btn primary" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+</section>
+<section class="card" aria-labelledby="not-h">
+  <h2 id="not-h">{{.T "notify.title"}}</h2>
+  <p class="muted">{{.T "notify.intro"}}</p>
+  <p><a class="btn" href="/admin/notifications">{{.T "settings.notifications_link"}}</a></p>
 </section>
 <section class="card" aria-labelledby="env-h">
   <h2 id="env-h">{{.T "settings.env"}}</h2>

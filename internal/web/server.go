@@ -66,6 +66,12 @@ type Options struct {
 	Location     *time.Location // timezone for displayed timestamps, default UTC
 
 	ExportConcurrency int // parallel ZIP exports, default 2
+
+	// Metrics serves /metrics on the main listener (when MetricsAddr is not
+	// used); MetricsToken (optional there) is required as bearer token.
+	Metrics              bool
+	MetricsToken         string
+	MetricsAccountLabels string // id or email
 }
 
 // Server is the HTTP application.
@@ -84,6 +90,8 @@ type Server struct {
 	// onMissing is called for a missing translation key (tests make it fatal).
 	onMissing func(lang, key string)
 	now       func() time.Time // TOTP clock (tests advance it)
+	mcache    metricsCache
+	retestSem chan struct{} // one bulk retest at a time
 }
 
 // New builds the server and its handler chain.
@@ -111,7 +119,7 @@ func New(o Options) (*Server, error) {
 		o.ExportConcurrency = 2
 	}
 	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now,
-		exportSem: make(chan struct{}, o.ExportConcurrency)}
+		exportSem: make(chan struct{}, o.ExportConcurrency), retestSem: make(chan struct{}, 1)}
 	s.onMissing = func(lang, key string) { o.Logger.Warn("missing translation", "lang", lang, "key", key) }
 
 	static, err := fs.Sub(staticFS, "static")
@@ -144,6 +152,9 @@ func New(o Options) (*Server, error) {
 		o.Logger.Info("pg_trgm index not available: search uses full-text matching only (no substring/typo fallback)")
 	}
 	s.routes(mux)
+	if o.Metrics {
+		mux.Handle("GET /metrics", s.MetricsHandler())
+	}
 	s.handler = chain(mux, s.csrf, s.loadSession, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
 	return s, nil
 }
@@ -226,6 +237,29 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	h("GET /admin/settings", lvAdmin, s.adminSettings)
 	h("POST /admin/settings", lvAdmin, s.adminSettingsSave)
+
+	h("POST /admin/accounts/retest", lvAdmin, s.adminAccountsRetest)
+	h("POST /admin/accounts/{id}/auth", lvAdmin, s.adminAccountAuth)
+	h("POST /admin/accounts/{id}/retention", lvAdmin, s.adminAccountRetention)
+	h("POST /admin/accounts/{id}/retention/run", lvAdmin, s.adminAccountRetentionRun)
+	h("POST /admin/accounts/{id}/purge", lvAdmin, s.adminAccountPurge)
+	h("POST /admin/import/{id}/retest", lvAdmin, s.importRetest)
+
+	h("GET /admin/guards", lvAdmin, s.adminGuards)
+	h("POST /admin/guards/{id}/apply", lvAdmin, s.adminGuardAction)
+	h("POST /admin/guards/{id}/keep", lvAdmin, s.adminGuardAction)
+
+	h("GET /admin/notifications", lvAdmin, s.adminNotifications)
+	h("POST /admin/notifications/settings", lvAdmin, s.adminNotificationSettings)
+	h("GET /admin/notifications/new", lvAdmin, s.adminChannelNew)
+	h("POST /admin/notifications/new", lvAdmin, s.adminChannelSave)
+	h("GET /admin/notifications/{id}", lvAdmin, s.adminChannel)
+	h("POST /admin/notifications/{id}", lvAdmin, s.adminChannelSave)
+	h("POST /admin/notifications/{id}/delete", lvAdmin, s.adminChannelDelete)
+	h("POST /admin/notifications/{id}/test", lvAdmin, s.adminChannelTest)
+
+	h("GET /admin/audit", lvAdmin, s.adminAudit)
+	h("GET /admin/audit.csv", lvAdmin, s.adminAuditCSV)
 
 	mux.HandleFunc("/", s.notFound)
 }

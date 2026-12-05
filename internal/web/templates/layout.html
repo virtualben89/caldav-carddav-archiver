@@ -25,7 +25,8 @@
         <li><a href="/admin/accounts"{{if .Active "/admin/accounts"}} aria-current="page"{{end}}>{{.T "nav.accounts"}}</a></li>
         <li><a href="/admin/servers"{{if .Active "/admin/servers"}} aria-current="page"{{end}}>{{.T "nav.servers"}}</a></li>
         <li><a href="/admin/users"{{if .Active "/admin/users"}} aria-current="page"{{end}}>{{.T "nav.users"}}</a></li>
-        <li><a href="/admin/settings"{{if .Active "/admin/settings"}} aria-current="page"{{end}}>{{.T "nav.settings"}}</a></li>
+        <li><a href="/admin/audit"{{if .Active "/admin/audit"}} aria-current="page"{{end}}>{{.T "nav.audit"}}</a></li>
+        <li><a href="/admin/settings"{{if or (.Active "/admin/settings") (.Active "/admin/notifications")}} aria-current="page"{{end}}>{{.T "nav.settings"}}</a></li>
         {{end}}
       </ul>
     </nav>

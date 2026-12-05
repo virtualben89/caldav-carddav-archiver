@@ -8,9 +8,25 @@
     <p><span class="badge st-{{or $st.LastStatus "never"}}">{{.St $st.LastStatus}}</span>
     {{if $st.LastSyncAt}}<span class="muted">{{.T "sync.last"}} {{$.Time $st.LastSyncAt}}</span>{{end}}</p>
     {{with $st.LastError}}<p class="error-text">{{.}}</p>{{end}}
+    {{if $st.Enabled}}<p class="muted small">{{if $st.Failures}}{{.TN "sync.failures" $st.Failures}} · {{.T "sync.next_attempt"}}{{else}}{{.T "sync.next"}}{{end}}: {{.NextSync $st.Account}}</p>{{end}}
   {{end}}
   {{if not $st.Available}}<p class="muted">{{.T "sync.unavailable"}}</p>{{end}}
 </div>
+{{end}}
+
+{{define "retest_results"}}
+<section class="card" aria-labelledby="retest-h">
+  <h2 id="retest-h">{{.T "retest.title"}}</h2>
+  {{if .Data.Retest}}
+  <ul class="plain">
+  {{range .Data.Retest}}
+    <li><span class="badge {{if eq .Status "ok"}}st-success{{else}}st-failed{{end}}">{{$.T (printf "import.st_%s" .Status)}}</span>
+      <a href="/admin/accounts/{{.AccountID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}
+      {{if .ErrKind}}<span class="small">{{$.T (printf "ierr.%s" .ErrKind)}}{{with .Error}}: <code class="wrap-any">{{short . 200}}</code>{{end}}</span>{{end}}</li>
+  {{end}}
+  </ul>
+  {{else}}<p class="muted">{{.T "retest.none"}}</p>{{end}}
+</section>
 {{end}}
 
 {{define "account_fields"}}{{$f := .Data.Form}}
