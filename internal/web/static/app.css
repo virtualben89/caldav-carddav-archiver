@@ -95,7 +95,14 @@ form.inline { display: inline-block; margin: .25rem .4rem .25rem 0; }
 .stack .btn { align-self: flex-start; margin-top: .6rem; }
 
 /* tables */
-.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 1rem; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 1rem;
+  /* Scroll shadows: edge shadows appear only while more content is hidden on that side. */
+  background:
+    linear-gradient(to right, var(--surface) 30%, transparent) left center / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 30%, transparent) right center / 2.5rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / .22), transparent) left center / .9rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / .22), transparent) right center / .9rem 100% no-repeat scroll,
+    var(--surface); }
 .table-wrap:focus-visible { outline-offset: -3px; }
 time { white-space: nowrap; }
 table { width: 100%; border-collapse: collapse; }
