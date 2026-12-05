@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.5.0...v0.6.0) (2026-12-05)
+
+
+### Features
+
+* notifications, metrics, retention, guard overrides and audit log UI (M5) ([#11](https://github.com/virtualben89/caldav-carddav-archiver/issues/11)) ([531354d](https://github.com/virtualben89/caldav-carddav-archiver/commit/531354d5567800756b731a722611e3a557df4377))
+
 ## [0.5.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.4.0...v0.5.0) (2026-12-05)
 
 
