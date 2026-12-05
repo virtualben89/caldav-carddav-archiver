@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,12 @@ func (p *Page) T(key string, args ...any) string {
 		return fmt.Sprintf(msg, args...)
 	}
 	return msg
+}
+
+// TN translates the plural form of key for n; n is the first format argument.
+func (p *Page) TN(key string, n any, args ...any) string {
+	c, _ := strconv.Atoi(fmt.Sprint(n)) // templates hand over int or int64
+	return p.T(i18n.Plural(key, c), append([]any{n}, args...)...)
 }
 
 // Admin reports whether the viewer is an admin.
@@ -124,12 +131,13 @@ func (p *Page) St(status string) string {
 }
 
 var funcs = template.FuncMap{
-	"hex":  func(b []byte) string { return hex.EncodeToString(b) },
-	"join": strings.Join,
-	"list": func(v ...string) []string { return v },
-	"add":  func(a, b int) int { return a + b },
-	"dur":  fmtDur,
-	"hl":   highlight,
+	"hex":   func(b []byte) string { return hex.EncodeToString(b) },
+	"join":  strings.Join,
+	"lower": strings.ToLower,
+	"list":  func(v ...string) []string { return v },
+	"add":   func(a, b int) int { return a + b },
+	"dur":   fmtDur,
+	"hl":    highlight,
 	"has": func(list []int64, id int64) bool {
 		for _, x := range list {
 			if x == id {

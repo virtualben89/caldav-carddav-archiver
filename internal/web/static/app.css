@@ -55,7 +55,13 @@ main { padding-top: 1.25rem; padding-bottom: 2rem; }
 /* surfaces */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.1rem 1.25rem; margin: 0 0 1rem; box-shadow: var(--shadow); }
 .narrow { max-width: 30rem; margin: 2rem auto; }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 0 1rem; align-items: start; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 0 1rem; align-items: stretch; }
+.btn-group { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
+.btn-group .btn, .stack .btn-group .btn { margin-top: 0; }
+/* Name and domain are redundant with the address on phones: avoid a clipped table. */
+@media (max-width: 40rem) { .narrow-hide { display: none; } }
+/* Service-account mode needs no per-account passwords (no JS: :has on the radio). */
+form:has(#mode-svc:checked) .app-pw { display: none; }
 .titlebar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .titlebar h1 { margin-bottom: .6rem; }
 .crumbs { font-size: .9rem; color: var(--muted); margin-bottom: .25rem; }
@@ -172,6 +178,17 @@ pre.diff .del { background: var(--del-bg); color: var(--err); }
 /* 2FA */
 .steps { padding-left: 1.25rem; }
 .steps > li { margin-bottom: 1rem; }
+
+/* import wizard */
+ol.wizard { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; list-style: none; padding: 0; margin: 0 0 1rem; counter-reset: step; color: var(--muted); font-size: .9rem; }
+ol.wizard li { counter-increment: step; }
+ol.wizard li::before { content: counter(step) ". "; }
+ol.wizard li[aria-current] { color: var(--text); font-weight: 650; border-bottom: 2px solid var(--accent); }
+.choices .check { align-items: flex-start; }
+.choices .check input { margin-top: .2rem; }
+td.pick { width: 2rem; }
+td.pick .check { margin: 0; }
+input.pw { width: 100%; min-width: 10rem; }
 .qrwrap { margin: .75rem 0; }
 svg.qr { width: 13rem; height: 13rem; display: block; border-radius: 6px; }
 svg.qr .qr-bg { fill: #fff; }

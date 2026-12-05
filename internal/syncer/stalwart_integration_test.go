@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dbtest"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/stalwarttest"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/syncer"
 )
@@ -66,28 +66,6 @@ func (s *stalwart) do(method, path, user, pass, ctype, body string) (int, []byte
 	return resp.StatusCode, b
 }
 
-// jmap runs management calls as the admin and fails on any notCreated.
-func (s *stalwart) jmap(calls string) {
-	s.t.Helper()
-	code, b := s.do(http.MethodGet, "/jmap/session", s.user, s.pass, "", "")
-	if code != 200 {
-		s.t.Fatalf("jmap session: %d %s", code, b)
-	}
-	var sess struct {
-		PrimaryAccounts map[string]string `json:"primaryAccounts"`
-	}
-	if err := json.Unmarshal(b, &sess); err != nil {
-		s.t.Fatal(err)
-	}
-	acct := sess.PrimaryAccounts["urn:stalwart:jmap"]
-	calls = strings.ReplaceAll(calls, "$ACCOUNT", acct)
-	code, b = s.do(http.MethodPost, "/jmap", s.user, s.pass, "application/json",
-		`{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":`+calls+`}`)
-	if code != 200 || bytes.Contains(b, []byte("notCreated")) || bytes.Contains(b, []byte(`"error"`)) {
-		s.t.Fatalf("jmap: %d %s", code, b)
-	}
-}
-
 func (s *stalwart) put(user, pass, path, ctype, body string) {
 	s.t.Helper()
 	if code, b := s.do(http.MethodPut, path, user, pass, ctype, body); code != 201 && code != 204 {
@@ -106,16 +84,15 @@ func TestStalwart(t *testing.T) {
 	pool := dbtest.Pool(t)
 	ctx := context.Background()
 
-	// Fresh domain + user + service account (impersonate) per run.
+	// Fresh domain + user + service account (impersonate) per run, removed afterwards.
 	suffix := randHex(4)
-	domain := "t" + suffix + ".test"
+	sa := stalwarttest.New(t)
+	dom := sa.NewDomain()
+	domain := dom.Name
 	alice, alicePW := "alice@"+domain, "Alice-Lantern-"+randHex(8)
 	svc, svcPW := "archiver@"+domain, "Svc-Kangaroo-"+randHex(8)
-	sw.jmap(`[["x:Domain/set",{"accountId":"$ACCOUNT","create":{"d":{"name":"` + domain + `","enable":true}}},"c0"],
-		["x:Account/set",{"accountId":"$ACCOUNT","create":{
-		 "a":{"@type":"User","name":"alice","domainId":"#d","credentials":{"0":{"@type":"Password","secret":"` + alicePW + `"}}},
-		 "s":{"@type":"User","name":"archiver","domainId":"#d","credentials":{"0":{"@type":"Password","secret":"` + svcPW + `"}},
-		      "permissions":{"@type":"Merge","enabledPermissions":{"impersonate":true}}}}},"c1"]]`)
+	sa.CreateUsers(dom, stalwarttest.User{Name: "alice", Password: alicePW},
+		stalwarttest.User{Name: "archiver", Password: svcPW, Permissions: stalwarttest.Replace("authenticate", "impersonate")})
 
 	calHome := "/dav/cal/" + url.PathEscape(alice) + "/"
 	cardHome := "/dav/card/" + url.PathEscape(alice) + "/"

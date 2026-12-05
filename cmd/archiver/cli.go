@@ -151,11 +151,13 @@ func parseID(fs *flag.FlagSet) (int64, error) {
 // --- server ---
 
 func cmdServer(ctx context.Context, args []string) error {
-	name, args, err := sub(args, "add, list")
+	name, args, err := sub(args, "add, list, set-api-key, set-service-account")
 	if err != nil {
 		return err
 	}
 	switch name {
+	case "set-api-key", "set-service-account":
+		return serverCredential(ctx, name, args)
 	case "add":
 		fs := newFlags("server add --kind K --name N --url U [--ca-file F] [--tls-skip-verify]", "Register a source CalDAV/CardDAV server.")
 		kind := fs.String("kind", "", "server kind: stalwart, mailcow or generic (required)")
@@ -369,8 +371,12 @@ func accountAdd(ctx context.Context, args []string) error {
 	interval := fs.Duration("interval", 0, "sync interval override, e.g. 30m (default: ARCHIVER_SYNC_INTERVAL)")
 	display := fs.String("display-name", "", "display name")
 	secretFile := fs.String("secret-file", "", "read the secret from this file instead of stdin")
+	useSvc := fs.Bool("use-service-account", false, "service_account mode with the server's stored service account (no secret read)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *useSvc {
+		*mode = "service_account"
 	}
 	if *serverID <= 0 || strings.TrimSpace(*email) == "" {
 		fs.Usage()
@@ -385,9 +391,12 @@ func accountAdd(ctx context.Context, args []string) error {
 	if *username == "" {
 		*username = *email
 	}
-	secret, err := readSecret(*secretFile, "Secret")
-	if err != nil {
-		return err
+	secret := ""
+	if !*useSvc {
+		var err error
+		if secret, err = readSecret(*secretFile, "Secret"); err != nil {
+			return err
+		}
 	}
 	a, err := setupDB(ctx, true)
 	if err != nil {

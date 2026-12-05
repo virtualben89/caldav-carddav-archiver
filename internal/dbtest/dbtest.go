@@ -21,6 +21,13 @@ import (
 // end of the test). The test is skipped if no database is configured.
 func Pool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	return PoolAt(t, "")
+}
+
+// PoolAt is Pool with migrations applied only up to and including last
+// ("" = all), for upgrade tests.
+func PoolAt(t *testing.T, last string) *pgxpool.Pool {
+	t.Helper()
 	raw := os.Getenv("ARCHIVER_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("ARCHIVER_TEST_DATABASE_URL not set")
@@ -55,7 +62,7 @@ func Pool(t *testing.T) *pgxpool.Pool {
 		_, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close()
 	})
-	if _, err := db.Migrate(ctx, pool); err != nil {
+	if _, err := db.MigrateTo(ctx, pool, last); err != nil {
 		t.Fatal(err)
 	}
 	return pool

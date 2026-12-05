@@ -1,5 +1,5 @@
 {{define "content"}}
-<div class="titlebar"><h1>{{.T "nav.servers"}}</h1><a class="btn primary" href="/admin/servers/new">{{.T "srv.add"}}</a></div>
+<div class="titlebar"><h1>{{.T "nav.servers"}}</h1><div><a class="btn" href="/admin/import">{{.T "import.title"}}</a> <a class="btn primary" href="/admin/servers/new">{{.T "srv.add"}}</a></div></div>
 {{if .Data.Servers}}
 <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "nav.servers"}}"><table>
   <thead><tr>

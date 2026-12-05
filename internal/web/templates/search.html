@@ -36,7 +36,7 @@
 <p id="search-hint" class="hint">{{.T "search.syntax"}}</p>
 
 {{if $d.Searched}}
-<p class="muted" role="status">{{if $d.Res.Capped}}{{.T "search.count_capped" $d.Res.Total}}{{else}}{{.T "search.count" $d.Res.Total}}{{end}}{{if eq $d.Res.Mode "trgm"}} · {{.T "search.fuzzy"}}{{end}}</p>
+<p class="muted" role="status">{{if $d.Res.Capped}}{{.T "search.count_capped" $d.Res.Total}}{{else}}{{.TN "search.count" $d.Res.Total}}{{end}}{{if eq $d.Res.Mode "trgm"}} · {{.T "search.fuzzy"}}{{end}}</p>
 {{if $d.Res.Hits}}
 <ol class="results">
 {{range $d.Res.Hits}}

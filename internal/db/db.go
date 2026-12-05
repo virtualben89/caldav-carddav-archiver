@@ -53,6 +53,12 @@ func Open(ctx context.Context, url string, syncConcurrency int) (*pgxpool.Pool, 
 // Migrate applies pending migrations in lexical order, each in its own
 // transaction, and returns the names of the applied ones.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	return MigrateTo(ctx, pool, "")
+}
+
+// MigrateTo is Migrate stopping after the migration named last ("" = all);
+// used by upgrade tests.
+func MigrateTo(ctx context.Context, pool *pgxpool.Pool, last string) ([]string, error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -75,6 +81,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	var applied []string
 	for _, path := range names {
 		name := strings.TrimPrefix(path, "migrations/")
+		if last != "" && name > last {
+			break
+		}
 		var done bool
 		if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name = $1)", name).Scan(&done); err != nil {
 			return applied, err

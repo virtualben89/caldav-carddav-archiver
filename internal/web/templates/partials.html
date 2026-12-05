@@ -50,6 +50,14 @@
   </select>
 {{end}}
 
+{{define "import_steps"}}{{$n := .Data.Step}}
+<ol class="wizard" aria-label="{{.T "import.steps"}}">
+  {{range $i, $k := (list "import.step_server" "import.step_accounts" "import.step_auth" "import.step_done")}}
+  <li{{if eq (add $i 1) $n}} aria-current="step"{{end}}>{{$.T $k}}</li>
+  {{end}}
+</ol>
+{{end}}
+
 {{define "runs"}}
 {{if .Data.Runs}}
 <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "dash.runs"}}"><table>

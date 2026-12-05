@@ -10,7 +10,7 @@
   </select>
   {{template "account_fields" .}}
   <label for="secret">{{.T "acc.secret"}}</label>
-  <input id="secret" name="secret" type="password" autocomplete="new-password" required maxlength="4096" aria-describedby="secret-hint">
+  <input id="secret" name="secret" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="secret-hint">
   <p id="secret-hint" class="hint">{{.T "acc.secret_hint"}}</p>
   <div><button class="btn primary" type="submit">{{.T "form.create"}}</button></div>
 </form>

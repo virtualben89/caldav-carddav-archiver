@@ -4,18 +4,20 @@ One-way CalDAV/CardDAV archive. Go single static binary, server-rendered UI (htm
 
 ## Layout
 
-- `cmd/archiver` – entrypoint; `serve`, `healthcheck`, `version`, `migrate`, `server`, `account`, `sync`, `export`, `rotate-key` (`cli.go`), `user` (`user.go`: first admin + recovery)
+- `cmd/archiver` – entrypoint; `serve`, `healthcheck`, `version`, `migrate`, `server`, `account`, `sync`, `export`, `rotate-key` (`cli.go`), `user` (`user.go`: first admin + recovery), `provider` + `server set-api-key|set-service-account` (`provider.go`)
+- `internal/provider` – provider management APIs (Mailcow REST, Stalwart JMAP `x:Account`), account listing only; kind helpers `Caps`, `PrincipalURL`, `ServiceLogin`; categorized errors (`KindOf`); `mailcowtest` mock (+ standalone `mailcowmock`, test/screenshot only). Research and setup: `docs/providers.md`
+- `internal/importer` – creates accounts for remote accounts + DAV test (web wizard and CLI); `internal/stalwarttest` – throwaway Stalwart domains/users/API keys for integration tests (cleaned up)
 - `internal/auth` – Argon2id (PHC) passwords, TOTP (RFC 6238), recovery codes, in-memory login throttle
 - `internal/config` – env config (`NAME` / `NAME_FILE`)
 - `internal/db` – pgx pool + embedded migrator (`migrations/NNNN_*.sql`, never edit an applied file, add a new one)
 - `internal/store` – all SQL (servers, accounts, archive, sync runs, audit log, users/sessions/settings in `users.go`); never hard-deletes archive data. Archive reads for the UI live in `browse.go`, `search.go` (FTS + trigram fallback, statement timeout) and `export.go` (read-only snapshot, point-in-time via `item_deletions`) and always take a `Viewer` (RBAC filter in SQL; unassigned = `ErrNotFound`). Deletions go through `MarkItemsDeleted` / `storeOne` so `item_deletions` intervals stay in sync with `items.deleted_at`
-- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>` and `users:<id>:totp`
+- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>`, `source_servers:<id>:api_key|service_secret` and `users:<id>:totp` (every new encrypted column must be added to `store.RotateSecrets`)
 - `internal/dav` – read-only CalDAV/CardDAV client (single origin, size/depth limits); `dav/davtest` in-memory fake server for tests
 - `internal/extract` – iCalendar/vCard field extraction (tolerant own parser)
 - `internal/export` – streaming ZIP exporter (per-item files, combined .ics/.vcf, `manifest.json`), shared by web and CLI
 - `internal/syncer` – per-account sync (advisory lock, versioning, safety guard); `internal/scheduler` – periodic runs in `serve`
 - `internal/dbtest` – per-test Postgres schema for integration tests; `Seed` for performance checks (`ARCHIVER_TEST_EXPLAIN=1` runs `TestSearchExplain`)
-- `internal/web` – HTTP server, middleware, handlers (`h_*.go`), sessions/CSRF/authz (`session.go`: `need(level, handler)`), embedded `templates/` (`layout.html` + `partials.html` + one file per page) and `static/` (content-hashed URLs)
+- `internal/web` – HTTP server, middleware, handlers (`h_*.go`; import wizard in `h_import.go`, state server-side in `import_wizards`, never secrets in forms/URLs), sessions/CSRF/authz (`session.go`: `need(level, handler)`), embedded `templates/` (`layout.html` + `partials.html` + one file per page) and `static/` (content-hashed URLs)
 - `internal/i18n` – catalogs in `locales/en.json`, `locales/de.json`
 
 ## Commands

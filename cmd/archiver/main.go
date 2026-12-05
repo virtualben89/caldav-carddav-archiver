@@ -27,7 +27,10 @@ const usage = `usage: archiver <command> [flags]
 commands:
   serve                       run web server and sync scheduler
   migrate                     apply database migrations
-  server add|list             manage source DAV servers
+  server add|list|set-api-key|set-service-account
+                              manage source DAV servers and provider credentials
+  provider list-accounts|import
+                              list a Mailcow/Stalwart server's accounts and import them
   account add|list|enable|disable|test
                               manage archived accounts
   sync --account ID | --all   sync now and print a summary
@@ -78,6 +81,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return cmdServer(ctx, args)
 	case "account":
 		return cmdAccount(ctx, args)
+	case "provider":
+		return cmdProvider(ctx, args)
 	case "sync":
 		return cmdSync(ctx, args)
 	case "export":
