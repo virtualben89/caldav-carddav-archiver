@@ -22,7 +22,7 @@ func TestDefaults(t *testing.T) {
 	if c.ListenAddr != ":8080" || c.MasterKey != nil || c.LogLevel != slog.LevelInfo {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
-	if c.SyncInterval != time.Hour || c.SyncConcurrency != 4 || c.DeleteGuardPercent != 50 ||
+	if c.SyncInterval != time.Hour || c.SyncConcurrency != 4 || c.ExportConcurrency != 2 || c.DeleteGuardPercent != 50 ||
 		c.DeleteGuardMin != 10 || c.DAVMaxResponseBytes != 50<<20 || c.DAVMaxResourceBytes != 10<<20 {
 		t.Fatalf("unexpected sync defaults: %+v", c)
 	}
@@ -72,13 +72,14 @@ func TestSyncValues(t *testing.T) {
 	c, err := Load(env(map[string]string{
 		"ARCHIVER_SYNC_INTERVAL":        "30m",
 		"ARCHIVER_SYNC_CONCURRENCY":     "2",
+		"ARCHIVER_EXPORT_CONCURRENCY":   "5",
 		"ARCHIVER_DELETE_GUARD_PERCENT": "20",
 		"ARCHIVER_MASTER_KEY_OLD":       key,
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.SyncInterval != 30*time.Minute || c.SyncConcurrency != 2 || c.DeleteGuardPercent != 20 || len(c.MasterKeyOld) != 32 {
+	if c.SyncInterval != 30*time.Minute || c.SyncConcurrency != 2 || c.ExportConcurrency != 5 || c.DeleteGuardPercent != 20 || len(c.MasterKeyOld) != 32 {
 		t.Fatalf("unexpected: %+v", c)
 	}
 }

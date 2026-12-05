@@ -46,6 +46,7 @@ func samplePages(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scope := scopeData{Accounts: []store.AccountView{acc, acc2}, Groups: groupCollections(cols), Account: 1, Collection: 2, ForExport: true}
 	return map[string]any{
 		"login":            loginData{Next: "/x", Username: "admin"},
 		"totp":             loginData{Next: "/"},
@@ -62,6 +63,17 @@ func samplePages(t *testing.T) map[string]any {
 		"archive_item": archiveItemData{Item: store.ItemView{ItemRow: items[0], AccountID: 1, AccountEmail: "a", CollectionID: 1,
 			CurrentVersionID: 2, FirstSeenAt: now, LastSeenAt: now}, Versions: []store.Version{v2, v1}, Shown: v2,
 			DiffA: &v1, DiffB: &v2, Diff: lineDiff(v1.Raw, v2.Raw)},
+		"search": &searchData{scopeData: scope, Q: "Renée", Kind: "event", From: "2026-12-01", To: "2026-12-31", Deleted: true,
+			AllVersions: true, Searched: true, Page: 2, Pages: 3, PrevURL: "/p1", NextURL: "/p3",
+			Res: store.SearchResult{Total: 1000, Capped: true, Mode: "trgm", Hits: []store.SearchHit{
+				{ItemID: 1, VersionID: 3, VersionNo: 1, Versions: 2, Kind: "event", Title: "Team <b>", TitleHL: store.HLStart + "Team" + store.HLStop + " <b>", Start: &now, DeletedAt: &now,
+					AccountEmail: "a@x", CollectionName: "Work", Snippet: "Meet " + store.HLStart + "Renée" + store.HLStop + " <script>"},
+				{ItemID: 2, VersionID: 4, VersionNo: 1, Versions: 1, Current: true, Kind: "contact", Email: "r@x", Org: "ACME"},
+				{ItemID: 3, VersionID: 5, Current: true, Kind: "todo", Due: &now}}}},
+		"search#empty": &searchData{scopeData: scope, Searched: true},
+		"search#start": &searchData{},
+		"export":       exportData{scopeData: scope, At: "2026-12-01T10:00", IncludeDeleted: true, Zone: "Europe/Berlin"},
+		"export#none":  exportData{scopeData: scopeData{ForExport: true}},
 		"admin_servers": serversData{Servers: []store.Server{{ID: 1, Kind: "stalwart", Name: "mail", BaseURL: "https://m"},
 			{ID: 2, Kind: "generic", Name: "x", TLSSkipVerify: true}, {ID: 3, Kind: "mailcow", Name: "y", CAPEM: "pem"}}, Counts: map[int64]int{1: 2}},
 		"admin_server":      serverFormData{Server: store.Server{ID: 1, Kind: "stalwart", Name: "mail"}, Accounts: 1},
@@ -137,6 +149,12 @@ func TestRenderAllPagesBothLanguages(t *testing.T) {
 		sort.Strings(keys)
 		t.Fatalf("missing translation keys:\n%s", strings.Join(keys, "\n"))
 	}
+	// Search snippets: escaped first, only the sentinels become <mark>.
+	sr := pages["search/de"]
+	if !strings.Contains(sr, "Meet <mark>Renée</mark> &lt;script&gt;") || strings.Contains(sr, "Team <b>") ||
+		!strings.Contains(sr, "Treffer in Version 1 von 2") || !strings.Contains(sr, `<optgroup label="alice@example.com">`) {
+		t.Fatal("search results not rendered safely")
+	}
 	// Autoescaping: raw iCal content and field values never become markup.
 	item := pages["archive_item/en"]
 	if strings.Contains(item, "Meeting <b>") || !strings.Contains(item, "Meeting &lt;b&gt;") {
@@ -196,6 +214,30 @@ func TestSafeNext(t *testing.T) {
 		"/\\evil": "/", "/a?b=c": "/a?b=c"} {
 		if got := safeNext(in); got != want {
 			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestHighlight(t *testing.T) {
+	for in, want := range map[string]string{
+		"a " + store.HLStart + "b" + store.HLStop + " c":   "a <mark>b</mark> c",
+		"<i>" + store.HLStart + "x&y":                      "&lt;i&gt;<mark>x&amp;y</mark>",
+		store.HLStop + "x" + store.HLStart + store.HLStart: "x<mark></mark>",
+		"plain \"quoted\"":                                 "plain &#34;quoted&#34;",
+	} {
+		if got := string(highlight(in)); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestContentDisposition(t *testing.T) {
+	for in, want := range map[string]string{
+		"cca-a@x.de-all-20261205-1030.zip": `attachment; filename="cca-a@x.de-all-20261205-1030.zip"; filename*=UTF-8''cca-a%40x.de-all-20261205-1030.zip`,
+		"cca-ä-Geburtstage_Ärzte.zip":      `attachment; filename="cca-_-Geburtstage__rzte.zip"; filename*=UTF-8''cca-%C3%A4-Geburtstage_%C3%84rzte.zip`,
+	} {
+		if got := contentDisposition(in); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
 		}
 	}
 }

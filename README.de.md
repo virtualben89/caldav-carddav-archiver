@@ -8,7 +8,7 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 
 ## Status
 
-**Frühe Entwicklung, Meilenstein M2 (Web-Oberfläche).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschmarkierung, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard und ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download. Noch nicht: Suche und ZIP-Export (M3), Provider-Import (M4). Noch nicht für Produktivdaten geeignet.
+**Frühe Entwicklung, Meilenstein M3 (Suche + Export).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI). Noch nicht: Provider-Import (M4). Noch nicht für Produktivdaten geeignet.
 
 ## Roadmap
 
@@ -68,6 +68,41 @@ arch account list
 
 Stalwart-Service-Account-Modus: `--auth-mode service_account --username 'alice@example.com%archiver@example.com'` mit dem Passwort des Kontos `archiver` (braucht die Berechtigung `impersonate`). Der Scheduler in `serve` synchronisiert jeden aktiven Account alle `ARCHIVER_SYNC_INTERVAL` (pro Account mit `--interval` überschreibbar). Weitere Befehle: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <befehl> --help` zeigt die Flags.
 
+### Suche
+
+Die Suche (obere Navigation) durchsucht Titel, Beschreibung, Ort, Organisator, Teilnehmer, Name, E-Mails, Telefonnummern, Organisation und Kategorien. Groß-/Kleinschreibung und Akzente werden ignoriert (`Renee` findet `Renée`).
+
+| Eingabe | Bedeutung |
+|---|---|
+| `team besprech` | alle Wörter; das letzte auch als Wortanfang (findet „Besprechung“) |
+| `"budget review"` | genaue Phrase |
+| `budget OR review` | eines der Wörter |
+| `budget -review` | ohne „review“ |
+
+Findet eine Suche aus einfachen Wörtern nichts und hat PostgreSQL `pg_trgm`, folgt eine Ähnlichkeitssuche (Teilwörter und Tippfehler in Titel, Ort, Name, Organisation, E-Mails; Wörter ab 3 Zeichen); das Ergebnis weist darauf hin. Filter: Account, Collection, Typ, Zeitraum (Termine und Aufgaben, die den Zeitraum überlappen; Kontakte werden nicht nach Datum gefiltert), gelöschte Einträge einschließen und „alle Versionen“ (findet Text, der nur in einer älteren Version stand, und verlinkt diese). Ergebnisse sind als GET-URL speicherbar, 25 pro Seite, gezählt bis 1000. Benutzer sehen nur Treffer aus ihnen zugewiesenen Accounts.
+
+### Export
+
+Account- und Collection-Seiten haben einen Button „exportieren (ZIP)“; die Export-Seite bietet zusätzlich einen Zeitpunkt und „gelöschte Einträge einschließen“. Jeder Export wird protokolliert und gestreamt (keine temporären Dateien). Inhalt der ZIP-Datei:
+
+```
+<account>/<collection>/<uid>.ics|.vcf   eine Datei pro Eintrag (bereinigte, kollisionsfreie Namen)
+<account>/<collection>/deleted/…        gelöschte Einträge (nur mit „gelöschte einschließen“)
+<account>/<collection>.ics              ein VCALENDAR mit allen Terminen/Aufgaben (VTIMEZONEs dedupliziert)
+<account>/<collection>.vcf              alle vCards eines Adressbuchs
+manifest.json                           Exportzeit, Instanz, App-Version, Zeitpunkt,
+                                        pro Datei: uid, href, Version, sha256, fetched_at, deleted
+```
+
+Mit Zeitpunkt (in `ARCHIVER_TIMEZONE`) wird jeder Eintrag in der damals aktuellen Version exportiert, zu diesem Zeitpunkt gelöschte Einträge fehlen (oder landen in `deleted/`), später angelegte sind nicht enthalten. Auf der CLI (als Admin, Audit-Akteur `cli`):
+
+```sh
+arch export --account 1 --out - > alice.zip
+arch export --account 1 --collection 3 --at 2026-11-01T12:00:00+01:00 --include-deleted --out - > kalender-november.zip
+```
+
+`--out DATEI` überschreibt keine vorhandene Datei; mit dem schreibgeschützten Container-Dateisystem `--out -` verwenden.
+
 Schlüsselwechsel: neuen Schlüssel als `ARCHIVER_MASTER_KEY`, alten als `ARCHIVER_MASTER_KEY_OLD` setzen, `archiver rotate-key` ausführen, danach den alten Schlüssel entfernen.
 
 ## Konfiguration
@@ -83,6 +118,7 @@ Jede Variable kann auch als `<NAME>_FILE` angegeben werden (Pfad zu einer Datei 
 | `ARCHIVER_SYNC_INTERVAL` | `1h` | Standardabstand zwischen Syncs eines Accounts (Go-Duration, ≥ 1m) |
 | `ARCHIVER_FULL_RESYNC_INTERVAL` | `24h` | Wie oft jede Collection komplett neu aufgelistet wird, um Löschungen zu finden, die der Sync-Token des Servers übersieht (Go-Duration, `0` deaktiviert) |
 | `ARCHIVER_SYNC_CONCURRENCY` | `4` | Parallel synchronisierte Accounts im Scheduler |
+| `ARCHIVER_EXPORT_CONCURRENCY` | `2` | Gleichzeitig laufende ZIP-Exporte in der Web-Oberfläche; weitere Anfragen erhalten „429 Too many requests“ |
 | `ARCHIVER_DELETE_GUARD_PERCENT` | `50` | Sicherheitssperre: nie mehr als diesen Anteil (%) einer Collection in einem Sync als gelöscht markieren … |
 | `ARCHIVER_DELETE_GUARD_MIN` | `10` | … wenn das zugleich mehr als so viele Einträge sind |
 | `ARCHIVER_DAV_MAX_RESPONSE_MIB` | `50` | Maximale Größe einer DAV-Antwort |

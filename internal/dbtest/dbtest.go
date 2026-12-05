@@ -60,3 +60,40 @@ func Pool(t *testing.T) *pgxpool.Pool {
 	}
 	return pool
 }
+
+// Seed spreads randomly over the given collections n synthetic items
+// (every 5th a contact, the rest events) having 1..maxVersions versions each
+// (about n*(maxVersions+1)/2 versions), with German/accented words in the
+// text fields. For performance checks only; it bypasses the store.
+func Seed(t *testing.T, pool *pgxpool.Pool, collections []int64, n, maxVersions int) {
+	t.Helper()
+	ctx := context.Background()
+	exec := func(q string, args ...any) {
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO items (collection_id, href, uid, kind)
+			SELECT ($1::bigint[])[1 + floor(random() * cardinality($1::bigint[]))::int], '/seed/' || g || '.ics', 'seed-' || g,
+				CASE WHEN g % 5 = 0 THEN 'contact' ELSE 'event' END
+			FROM generate_series(1, $2::int) g`, collections, n)
+	exec(`INSERT INTO item_versions (item_id, version_no, sha256, raw, fetched_at, summary, description, location, dtstart, dtend,
+				fn, emails, org)
+			SELECT i.id, v, sha256(convert_to(i.id || '-' || v, 'UTF8')), 'BEGIN:VCALENDAR', now() - make_interval(days => $1 - v),
+				CASE WHEN i.kind = 'event' THEN w[1 + floor(random() * 24)::int] || ' ' || w[1 + floor(random() * 24)::int] || ' ' || i.id END,
+				CASE WHEN i.kind = 'event' THEN 'Notizen zu ' || w[1 + floor(random() * 24)::int] || ' und ' || w[1 + floor(random() * 24)::int] END,
+				CASE WHEN i.kind = 'event' THEN w[1 + floor(random() * 24)::int] || 'straße ' || (i.id % 200) END,
+				CASE WHEN i.kind = 'event' THEN timestamptz '2024-01-01' + make_interval(days => (i.id % 1100)::int) END,
+				CASE WHEN i.kind = 'event' THEN timestamptz '2024-01-01' + make_interval(days => (i.id % 1100)::int, hours => 1) END,
+				CASE WHEN i.kind = 'contact' THEN w[1 + floor(random() * 24)::int] || ' Person ' || i.id END,
+				CASE WHEN i.kind = 'contact' THEN ARRAY['person' || i.id || '@example.com'] ELSE '{}' END,
+				CASE WHEN i.kind = 'contact' THEN w[1 + floor(random() * 24)::int] || ' GmbH' END
+			FROM items i CROSS JOIN generate_series(1, $1::int) v
+			CROSS JOIN (SELECT ARRAY['Besprechung', 'Termin', 'Projekt', 'Müller', 'Renée', 'Café', 'Budget', 'Planung', 'Arzt',
+				'Geburtstag', 'Review', 'Sprint', 'Kunde', 'Angebot', 'Urlaub', 'Zahnarzt', 'Konferenz', 'Workshop', 'Abendessen',
+				'Telefonat', 'Jürgen', 'Straßenfest', 'Übergabe', 'Öffnung'] AS w) words
+			WHERE i.href LIKE '/seed/%' AND v <= 1 + i.id % $1`, maxVersions)
+	exec(`UPDATE items SET current_version_id = m.id FROM (SELECT DISTINCT ON (item_id) item_id, id FROM item_versions
+			ORDER BY item_id, version_no DESC) m WHERE m.item_id = items.id AND items.href LIKE '/seed/%'`)
+	exec(`ANALYZE`)
+}

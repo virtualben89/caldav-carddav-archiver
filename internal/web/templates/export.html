@@ -1,0 +1,27 @@
+{{define "content"}}{{$d := .Data}}
+<h1>{{.T "export.title"}}</h1>
+<p>{{.T "export.intro"}}</p>
+{{if $d.Accounts}}
+<form method="post" action="/export" class="card stack export-form">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  {{template "scope_selects" .}}
+  <p class="hint">{{.T "export.scope_hint"}}</p>
+  <label for="at">{{.T "export.at"}}</label>
+  <input id="at" name="at" type="datetime-local" step="1" value="{{$d.At}}" aria-describedby="at-hint">
+  <p id="at-hint" class="hint">{{.T "export.at_hint" $d.Zone}}</p>
+  <div class="check">
+    <input id="include_deleted" name="include_deleted" type="checkbox" value="1"{{if $d.IncludeDeleted}} checked{{end}}>
+    <label for="include_deleted">{{.T "export.include_deleted"}}</label>
+  </div>
+  <div><button class="btn primary" type="submit">{{.T "export.submit"}}</button></div>
+</form>
+<h2>{{.T "export.format"}}</h2>
+<ul>
+  <li>{{.T "export.format_files"}}</li>
+  <li>{{.T "export.format_combined"}}</li>
+  <li>{{.T "export.format_manifest"}}</li>
+</ul>
+{{else}}
+<p class="empty">{{.T "dash.no_accounts_user"}}</p>
+{{end}}
+{{end}}

@@ -128,6 +128,17 @@ func (s *Store) VisibleCollections(ctx context.Context, v Viewer, accountID int6
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CollectionView, error) { return scanCollectionView(r) })
 }
 
+// VisibleAllCollections lists the collections of every account v may see
+// (accountID > 0 restricts to one account), grouped by account e-mail.
+func (s *Store) VisibleAllCollections(ctx context.Context, v Viewer, accountID int64) ([]CollectionView, error) {
+	rows, err := s.Pool.Query(ctx, collectionViewSQL+` AND ($3 = 0 OR c.account_id = $3)
+		ORDER BY lower(a.email), a.id, c.deleted_at NULLS FIRST, c.kind, lower(c.display_name), c.id`, v.Admin, v.UserID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (CollectionView, error) { return scanCollectionView(r) })
+}
+
 // VisibleCollection loads one collection if v may see it.
 func (s *Store) VisibleCollection(ctx context.Context, v Viewer, id int64) (CollectionView, error) {
 	return scanCollectionView(s.Pool.QueryRow(ctx, collectionViewSQL+` AND c.id = $3`, v.Admin, v.UserID, id))

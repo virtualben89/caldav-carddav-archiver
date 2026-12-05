@@ -64,6 +64,8 @@ type Options struct {
 	InstanceName string
 	SyncInterval time.Duration
 	Location     *time.Location // timezone for displayed timestamps, default UTC
+
+	ExportConcurrency int // parallel ZIP exports, default 2
 }
 
 // Server is the HTTP application.
@@ -74,6 +76,8 @@ type Server struct {
 	staticHash map[string]string
 	st         *store.Store
 	handler    http.Handler
+	trgm       bool          // pg_trgm index present: substring/typo fallback search
+	exportSem  chan struct{} // bounds parallel exports
 
 	ipLimit   *auth.Limiter
 	userLimit *auth.Limiter
@@ -103,7 +107,11 @@ func New(o Options) (*Server, error) {
 	if o.Location == nil {
 		o.Location = time.UTC
 	}
-	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now}
+	if o.ExportConcurrency <= 0 {
+		o.ExportConcurrency = 2
+	}
+	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now,
+		exportSem: make(chan struct{}, o.ExportConcurrency)}
 	s.onMissing = func(lang, key string) { o.Logger.Warn("missing translation", "lang", lang, "key", key) }
 
 	static, err := fs.Sub(staticFS, "static")
@@ -126,6 +134,14 @@ func New(o Options) (*Server, error) {
 		mux.HandleFunc("/", s.notFound)
 		s.handler = chain(mux, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
 		return s, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if s.trgm, err = o.Store.HasTrigramIndex(ctx); err != nil {
+		return nil, err
+	}
+	if !s.trgm {
+		o.Logger.Info("pg_trgm index not available: search uses full-text matching only (no substring/typo fallback)")
 	}
 	s.routes(mux)
 	s.handler = chain(mux, s.csrf, s.loadSession, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
@@ -151,6 +167,10 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("GET /archive/collections/{id}", lvUser, s.archiveCollection)
 	h("GET /archive/items/{id}", lvUser, s.archiveItem)
 	h("GET /archive/versions/{id}/download", lvUser, s.downloadVersion)
+	h("GET /search", lvUser, s.search)
+	h("GET /search/collections", lvUser, s.collectionOptions)
+	h("GET /export", lvUser, s.exportForm)
+	h("POST /export", lvUser, s.exportZip)
 
 	h("GET /profile", lvUser, s.profile)
 	h("POST /profile/language", lvUser, s.profileLanguage)

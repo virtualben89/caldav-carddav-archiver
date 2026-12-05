@@ -3,6 +3,15 @@
   <a href="/archive/accounts/{{$c.AccountID}}">{{$c.AccountEmail}}</a> › <span aria-current="page">{{or $c.DisplayName $c.Href}}</span></nav>
 <h1>{{or $c.DisplayName $c.Href}} {{if $c.DeletedAt}}<span class="badge st-failed">{{.T "col.deleted_since"}} {{$.Time $c.DeletedAt}}</span>{{end}}</h1>
 <p class="muted small">{{.T (printf "kind.%s" $c.Kind)}} · <code>{{$c.Href}}</code></p>
+<div class="actions">
+  <form method="post" action="/export" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="collection" value="{{$c.ID}}">
+    <button class="btn" type="submit">{{.T "export.zip_collection"}}</button>
+  </form>
+  <a href="/export?account={{$c.AccountID}}&amp;collection={{$c.ID}}">{{.T "export.options"}}</a>
+  <a href="/search?account={{$c.AccountID}}&amp;collection={{$c.ID}}">{{.T "search.in_collection"}}</a>
+</div>
 
 <form method="get" action="/archive/collections/{{$c.ID}}" class="filters" role="search">
   <div>

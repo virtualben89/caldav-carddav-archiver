@@ -73,3 +73,23 @@
 <p class="empty">{{.T "runs.none"}}</p>
 {{end}}
 {{end}}
+
+{{define "collection_options"}}<option value="">{{.T "search.all_collections"}}</option>
+{{range .Data.Groups}}<optgroup label="{{.Email}}">
+{{range .Cols}}<option value="{{.ID}}"{{if eq .ID $.Data.Collection}} selected{{end}}>{{or .DisplayName .Href}}{{if .DeletedAt}} ({{$.T "items.deleted"}}){{end}}</option>
+{{end}}</optgroup>
+{{end}}{{end}}
+
+{{define "scope_selects"}}
+  <div>
+    <label for="account">{{.T "search.account"}}</label>
+    <select id="account" name="account" hx-get="/search/collections" hx-target="#collection" hx-trigger="change">
+      <option value="">{{if .Data.ForExport}}{{.T "export.choose_account"}}{{else}}{{.T "search.all_accounts"}}{{end}}</option>
+      {{range .Data.Accounts}}<option value="{{.ID}}"{{if eq .ID $.Data.Account}} selected{{end}}>{{.Email}}</option>{{end}}
+    </select>
+  </div>
+  <div>
+    <label for="collection">{{.T "search.collection"}}</label>
+    <select id="collection" name="collection">{{template "collection_options" .}}</select>
+  </div>
+{{end}}

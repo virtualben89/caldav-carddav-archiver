@@ -177,6 +177,12 @@ func storeOne(ctx context.Context, tx pgx.Tx, collectionID int64, o Fetched) (Ou
 	}
 
 	outcome, write := Decide(existing, sum[:])
+	if existing != nil && existing.Deleted {
+		// Reappearing item: close its deletion interval (point-in-time history).
+		if _, err := tx.Exec(ctx, `UPDATE item_deletions SET restored_at=now() WHERE item_id=$1 AND restored_at IS NULL`, itemID); err != nil {
+			return 0, err
+		}
+	}
 	if existing == nil {
 		err := tx.QueryRow(ctx, `INSERT INTO items (collection_id, href, uid, kind) VALUES ($1,$2,$3,$4) RETURNING id`,
 			collectionID, o.Href, f.UID, f.Kind).Scan(&itemID)
@@ -217,14 +223,15 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// MarkItemsDeleted sets deleted_at on the given hrefs (not yet deleted) and
-// returns how many were newly marked.
+// MarkItemsDeleted sets deleted_at on the given hrefs (not yet deleted),
+// opens a deletion interval for each and returns how many were newly marked.
 func (s *Store) MarkItemsDeleted(ctx context.Context, collectionID int64, hrefs []string) (int, error) {
 	if len(hrefs) == 0 {
 		return 0, nil
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE items SET deleted_at=now() WHERE collection_id=$1 AND href = ANY($2) AND deleted_at IS NULL`,
-		collectionID, hrefs)
+	tag, err := s.Pool.Exec(ctx, `WITH d AS (UPDATE items SET deleted_at=now() WHERE collection_id=$1 AND href = ANY($2) AND deleted_at IS NULL
+			RETURNING id)
+		INSERT INTO item_deletions (item_id, deleted_at) SELECT id, now() FROM d`, collectionID, hrefs)
 	return int(tag.RowsAffected()), err
 }
 

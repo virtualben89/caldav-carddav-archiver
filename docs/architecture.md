@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"). Search/export, providers, retention, notifications and restore are still target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"). Providers, retention, notifications and restore are still target design.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2).
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3).
 
 ## Data model (core)
 
@@ -179,6 +179,53 @@ Timestamps are stored in UTC and rendered by one helper (`Page.Time`) in the zon
 
 "Sync now" goes through a scheduler trigger queue (one queued/running entry per account per process); `syncer.Running` additionally checks `pg_locks` for the advisory lock, so a CLI sync also shows as "already running".
 
+## Implemented in M3
+
+Packages: `internal/store/search.go`, `internal/store/export.go`, `internal/export` (ZIP writer), `internal/web/h_search.go` + `h_export.go`, CLI `export`.
+
+### Schema (migration `0003_search_export.sql`)
+
+| Object | Purpose |
+|---|---|
+| `item_deletions` | one row per deletion interval `[deleted_at, restored_at)` of an item; at most one open interval per item (partial unique index). Backfilled from `items.deleted_at` (the only deletion history M1/M2 kept) |
+| `archive_trgm_doc(summary, location, fn, org, emails)` | IMMUTABLE folded, lower-cased text of the short fields |
+| `item_versions_trgm_idx` | GIN `gin_trgm_ops` on that expression, created only if `pg_trgm` is installed (DO block, like 0001) |
+| text search config `archive_hl` | copy of `simple` with `unaccent` as filtering dictionary (when available); used only by `ts_headline`, so snippets of the unfolded text highlight folded matches |
+
+The syncer needed no logic change: `MarkItemsDeleted` opens an interval in the same statement that sets `deleted_at`, and `storeOne` closes the open interval (`restored_at = now()`) whenever a deleted item reappears, with or without a new version. A changed re-creation therefore has `restored_at` equal to the new version's `fetched_at` (same transaction).
+
+### Search
+
+- Store API `Search(ctx, Viewer, SearchQuery)`; every query carries the `visible` RBAC predicate. Account and collection filters are additional `AND` conditions, so a foreign id simply yields no rows (no 404/200 difference to probe). The select boxes are filled from `VisibleAccounts` / `VisibleAllCollections`; the collection select lists all visible collections (no-JS fallback) and htmx narrows it to the chosen account (`GET /search/collections`).
+- Full text over the generated `item_versions.search` (`simple` + `archive_fold`). A query of plain words (letters/digits only) becomes `to_tsquery('simple', archive_fold('w1 & w2 & w3:*'))` (prefix on the last word); everything else goes through `websearch_to_tsquery` (phrases, `OR`, `-x`). User text is always a bind parameter; the SQL text is assembled from constants only, and the `to_tsquery` input cannot carry operators because terms are restricted to letters/digits.
+- Ranking `ts_rank_cd`, ties by the matched version's `fetched_at` (newest first), then item id.
+- Scope "current" joins the current version; scope "all" joins every version and keeps per item the best-ranked (then newest) version with `DISTINCT ON`; the hit links to that version and shows "matched in version N of M".
+- Date range `[from, to + 1 day)` in `ARCHIVER_TIMEZONE`: an event/task matches if `coalesce(dtstart, due) < to` and `coalesce(dtend, due, dtstart) >= from`; contacts are never date-filtered (the UI says so). Recurrences are not expanded (only the stored DTSTART/DTEND count).
+- Trigram fallback: only if FTS found nothing, the query consists of plain words (explicit phrase/OR/exclusion syntax is respected, not loosened) and at least one word has ≥ 3 runes. Each such word must appear as a substring (`LIKE`) or similar word (`<%`, `word_similarity` ≥ 0.6) in `archive_trgm_doc(…)`; ranking by `word_similarity`. Without `pg_trgm` (`to_regclass('item_versions_trgm_idx')` is NULL) the fallback is off and `serve` logs one INFO line at startup.
+- Snippets: `ts_headline('archive_hl', …)` with Unicode private-use sentinels as `StartSel`/`StopSel`, computed only for the 25 rows of the current page (outer query over the limited CTE). The web layer HTML-escapes the whole snippet and only then turns the sentinels into balanced `<mark>` elements.
+- Limits: query ≤ 256 characters (422 otherwise), read-only transaction with `statement_timeout` 5 s (localized 503 message on timeout), page size 25, counting stops at 1001 ("1000+"), pages beyond 40 are clamped.
+- The collection item list keeps its M2 `ILIKE` title filter (cheap, scoped to one collection, matches substrings); account and collection pages link to the Search page with the filter preset.
+
+Performance (opt-in `TestSearchExplain`: ~50k item versions over 20k items, local Postgres 18, `-race` build): selective FTS queries use `item_versions_search_idx` (2–4 ms execution), trigram queries use `item_versions_trgm_idx` (bitmap OR of `LIKE` and `%>`), the point-in-time export uses `item_versions_item_id_version_no_key` backwards per item (~11 ms for 6.6k items). For common words (~10 % of rows) the planner correctly prefers a sequential scan (~10 ms). End-to-end `Search` incl. count, page and headlines: 7–30 ms for typical queries, up to ~190 ms for the worst case (common phrase over all versions, 1000+ hits).
+
+### Export
+
+- `export.Write(ctx, store, Viewer, io.Writer, Options)` serves `POST /export` and `archiver export` (admin viewer, audit actor `cli`). It runs in one read-only `REPEATABLE READ` transaction (`ExportSnapshot`), so the per-item pass and the combined-file pass see the same data even while a sync runs. Rows are streamed from pgx straight into `archive/zip` on the `ResponseWriter`; only manifest metadata (a few hundred bytes per item) is kept in memory, nothing touches the filesystem. A test exports 62 MiB of items with ~3 MiB heap growth.
+- Layout: `<account>/<collection>/<name>.ics|.vcf`, deleted items in `<collection>/deleted/`, combined `<account>/<collection>.ics` (one `VCALENDAR` with the exporter's `VERSION`/`PRODID`, all components copied verbatim, `VTIMEZONE` once per `TZID`, calendar-level properties such as `METHOD` dropped) or `.vcf` (concatenated vCards, CRLF), and `manifest.json` last (`format`, `exported_at`, `instance`, `app_version`, `point_in_time`, `point_in_time_requested`, `include_deleted`, account, collections with combined-file SHA-256, and per file `path`, `item_id`, `uid`, `href`, `version`, `sha256`, `fetched_at`, `deleted`). Item hashes are the archived SHA-256, which equals the hash of the file bytes (raw data is written unchanged).
+- Names: UID, else the href's last segment; letters/digits of any script plus `- _ . @ + ( )` and space, everything else (slashes, control and format characters such as U+202E) becomes `_`; leading and trailing dots/spaces are stripped, Windows device names prefixed, at most 80 bytes (UTF-8 safe), case-insensitive collision suffixes `-2`, `-3` per directory. Empty collections produce no folder.
+- HTTP: `POST` + CSRF (every export is audited: actor, account/collection, `at`, `include_deleted`, item count, completion). RBAC before the first byte: a collection id decides the account (`VisibleCollection`), else `VisibleAccount`; both 404 for unassigned ids. A buffered channel with `ARCHIVER_EXPORT_CONCURRENCY` slots (default 2) limits parallel exports; when full, a localized 429 page is returned. The handler lifts the 60 s server write timeout for this response (1 h). `Content-Disposition: attachment; filename="cca-<account>-<collection|all>-<yyyymmdd-hhmm>.zip"` with an ASCII fallback plus RFC 6266/5987 `filename*` (UTF-8). A failure after streaming started can only truncate the ZIP (logged, audited with `complete: false`).
+
+### Point-in-time semantics
+
+For a point in time `T` (default: the snapshot's transaction start):
+
+- an item exists at `T` if it has a version with `fetched_at ≤ T`; it is exported in the latest such version;
+- it is deleted at `T` if an `item_deletions` interval contains `T` (`deleted_at ≤ T < restored_at`; open intervals never end), or its collection was marked deleted at or before `T`;
+- deleted items are left out, or written to `deleted/` with "include deleted";
+- a deletion followed by re-creation under the same href is exact: before, during and after the deletion interval the item is present, absent, present (each time in the version current then).
+
+Known limits: deletions from before migration 0003 are known only as their latest (open) interval, because M1/M2 did not record earlier delete/re-create cycles. Collections keep only their latest deletion mark (`collections.deleted_at`), so a collection that was deleted and reappeared is treated as never deleted. Times are archive times (when a sync saw the change), not server modification times.
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer; Mailcow API mocked.
@@ -186,6 +233,8 @@ Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests wit
 M1: unit tests cover crypto incl. tamper detection, multistatus parsing (real Stalwart captures and SOGo-style fixtures in `internal/dav/testdata`), field extraction, versioning/plan/guard decisions and the DAV client against an in-memory fake server (`internal/dav/davtest`). Integration tests (`-tags integration`) run the syncer against Postgres with the fake server (lifecycle, token fallback, guard, locking, rotation) and against a real Stalwart (incl. `user%master` login).
 
 M2: unit tests for Argon2id (incl. rehash), TOTP (RFC 6238 vectors, skew, replay), recovery codes, throttle backoff, CSRF/origin checks, session expiry, client IP parsing, diff, static caching, and a render test of every page in en + de that fails on any missing key. Integration tests drive the real handler chain over HTTP against Postgres: forced admin enrollment, TOTP and recovery-code login, replay rejection, RBAC/IDOR matrix, last-admin protection, CSRF rejection, throttle + lockout, session revocation and expiry, admin account flow.
+
+M3: unit tests for prefix-query building (operator injection), parameterized SQL assembly, snippet escaping and `<mark>` balancing, `Content-Disposition`, file name sanitizing (traversal, Unicode, RTL override, device names, length, collisions) and combined iCalendar merging (one `VCALENDAR`, `VTIMEZONE` dedup, LF input). Integration tests: search semantics (accent folding, prefix, phrase, OR, exclusion, all versions, deleted, kind, date range, trigram substring/typo), RBAC including manipulated account/collection filters and the all-versions scope, count cap and paging, statement timeout; point-in-time export across modification, deletion and re-creation with manifest hash verification; streaming memory bound; deletion history over real syncs; HTTP RBAC/IDOR, CSRF rejection, 429 concurrency limit and audit entries for exports.
 
 ## Milestones
 

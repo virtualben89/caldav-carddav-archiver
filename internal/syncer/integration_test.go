@@ -462,3 +462,37 @@ func TestSecretsAtRestAndRotation(t *testing.T) {
 		t.Fatalf("audit %d", n)
 	}
 }
+
+// TestDeletionHistory: delete / re-create (same href, same and changed
+// content) through real syncs leaves one closed interval per deletion.
+func TestDeletionHistory(t *testing.T) {
+	e := setup(t)
+	e.dav.Put(calHref, "e1.ics", event("e1", "Planning"))
+	e.dav.Put(calHref, "e2.ics", event("e2", "Review"))
+	e.dav.Put(calHref, "e3.ics", event("e3", "Retro"))
+	e.sync("success")
+	e.dav.Delete(calHref, "e1.ics")
+	e.counts(e.sync("success"), 0, 0, 1, 0)
+	e.dav.Put(calHref, "e1.ics", event("e1", "Planning")) // same content
+	e.sync("success")
+	e.dav.Delete(calHref, "e1.ics")
+	e.sync("success")
+	e.dav.Put(calHref, "e1.ics", event("e1", "Planning v2")) // changed content
+	e.sync("success")
+	q := `SELECT count(*) FROM item_deletions d JOIN items i ON i.id = d.item_id WHERE i.href LIKE '%e1.ics'`
+	if n, open := e.scalar(q), e.scalar(q+` AND d.restored_at IS NULL`); n != 2 || open != 0 {
+		t.Fatalf("intervals %d, open %d", n, open)
+	}
+	if e.scalar(`SELECT count(*) FROM items WHERE deleted_at IS NOT NULL`) != 0 {
+		t.Fatal("items still marked deleted")
+	}
+	// The changed re-creation's version has exactly the restore timestamp.
+	if e.scalar(`SELECT count(*) FROM item_deletions d JOIN item_versions v ON v.item_id = d.item_id AND v.fetched_at = d.restored_at`) != 1 {
+		t.Fatal("changed re-creation not aligned with its version")
+	}
+	e.dav.Delete(calHref, "e1.ics")
+	e.sync("success")
+	if e.scalar(q+` AND d.restored_at IS NULL`) != 1 {
+		t.Fatal("open interval missing after deletion")
+	}
+}

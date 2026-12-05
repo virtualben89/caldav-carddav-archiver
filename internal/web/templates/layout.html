@@ -19,6 +19,8 @@
       <ul class="nav">
         <li><a href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>{{.T "nav.dashboard"}}</a></li>
         <li><a href="/archive"{{if .Active "/archive"}} aria-current="page"{{end}}>{{.T "nav.archive"}}</a></li>
+        <li><a href="/search"{{if .Active "/search"}} aria-current="page"{{end}}>{{.T "nav.search"}}</a></li>
+        <li><a href="/export"{{if .Active "/export"}} aria-current="page"{{end}}>{{.T "nav.export"}}</a></li>
         {{if .Admin}}
         <li><a href="/admin/accounts"{{if .Active "/admin/accounts"}} aria-current="page"{{end}}>{{.T "nav.accounts"}}</a></li>
         <li><a href="/admin/servers"{{if .Active "/admin/servers"}} aria-current="page"{{end}}>{{.T "nav.servers"}}</a></li>
