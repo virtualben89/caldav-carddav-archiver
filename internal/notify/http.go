@@ -73,7 +73,7 @@ func post(ctx context.Context, rawURL string, body []byte, hdr http.Header) erro
 		if errors.As(err, &ue) {
 			err = ue.Err // drop the URL, it may contain a token
 		}
-		return fmt.Errorf("POST %s: %v", u.Host, err)
+		return fmt.Errorf("POST %s: %w", u.Host, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxRespBytes))

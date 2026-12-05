@@ -14,7 +14,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 )
 
-// Notification severities, lowest first.
+// Severities are the notification severities, lowest first.
 var Severities = []string{"info", "warning", "error"}
 
 // Notification event kinds.
@@ -111,7 +111,7 @@ func encryptSecrets(box *secrets.Box, id int64, sec ChannelSecrets) ([]byte, *st
 	if sec.Empty() {
 		return nil, nil, nil
 	}
-	b, err := json.Marshal(sec)
+	b, err := json.Marshal(sec) //nolint:gosec // encrypted right below, never stored or logged in plaintext
 	if err != nil {
 		return nil, nil, err
 	}

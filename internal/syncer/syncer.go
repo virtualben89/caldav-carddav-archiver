@@ -550,7 +550,9 @@ func (s *Syncer) approved(ctx context.Context, colID int64) (bool, error) {
 	return ok, err
 }
 
-func guardKey(accountID, colID int64) string { return fmt.Sprintf("guard:col:%d:acc:%d", colID, accountID) }
+func guardKey(accountID, colID int64) string {
+	return fmt.Sprintf("guard:col:%d:acc:%d", colID, accountID)
+}
 
 // withhold records withheld deletions and notifies once per open guard.
 func (s *Syncer) withhold(ctx context.Context, log *slog.Logger, acc store.Account, colID int64, scope, reason string, n, active int, hrefs []string) {

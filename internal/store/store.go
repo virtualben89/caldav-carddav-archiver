@@ -90,22 +90,22 @@ func (sv *Server) ServiceSecret(box *secrets.Box) (string, error) {
 // Account is an archived DAV account. The secret is only available through
 // Secret, never as a plain field.
 type Account struct {
-	ID           int64
-	ServerID     int64
-	Email        string
-	DisplayName  string
-	AuthMode     string
-	Username     string
-	PrincipalURL string
-	SyncInterval time.Duration // 0 = global default
-	Enabled      bool
-	LastSyncAt   *time.Time
-	LastStatus   string
-	LastError    string
-	RemoteID     string // provider account id ("" = unknown)
-	ImportSource string // manual or provider
-	Failures     int    // consecutive failed runs
-	RetentionDays int   // 0 = global default
+	ID            int64
+	ServerID      int64
+	Email         string
+	DisplayName   string
+	AuthMode      string
+	Username      string
+	PrincipalURL  string
+	SyncInterval  time.Duration // 0 = global default
+	Enabled       bool
+	LastSyncAt    *time.Time
+	LastStatus    string
+	LastError     string
+	RemoteID      string // provider account id ("" = unknown)
+	ImportSource  string // manual or provider
+	Failures      int    // consecutive failed runs
+	RetentionDays int    // 0 = global default
 
 	secretEnc   []byte
 	secretKeyID string

@@ -30,7 +30,7 @@ type AuditFilter struct {
 	TargetType string
 	TargetID   string
 	From, To   *time.Time // [From, To)
-	Text       string     // substring of the details JSON
+	Text       string     // substring of actor, action, target or the details JSON
 	Before     int64      // keyset: only ids < Before (0 = newest)
 }
 
@@ -63,7 +63,7 @@ func (f AuditFilter) where() (string, []any) {
 		add(`ts < ?`, *f.To)
 	}
 	if f.Text != "" {
-		add(`details::text ILIKE ?`, likePattern(f.Text))
+		add(`(actor || ' ' || action || ' ' || target_type || ' ' || target_id || ' ' || details::text) ILIKE ?`, likePattern(f.Text))
 	}
 	if f.Before > 0 {
 		add(`id < ?`, f.Before)

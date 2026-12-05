@@ -409,7 +409,8 @@ func TestRBACMatrix(t *testing.T) {
 	for _, p := range []string{"/admin/users", "/admin/users/new", fmt.Sprintf("/admin/users/%d", uid), "/admin/accounts",
 		fmt.Sprintf("/admin/accounts/%d", s.acc[own]), fmt.Sprintf("/admin/accounts/%d/status", s.acc[own]), "/admin/servers",
 		"/admin/servers/new", "/admin/settings", "/admin/servers/1", "/admin/import", "/admin/import?server=1",
-		"/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/done"} {
+		"/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/done",
+		"/admin/guards", "/admin/notifications", "/admin/notifications/new", "/admin/notifications/1", "/admin/audit", "/admin/audit.csv"} {
 		if r := c.get(p); r.code != 403 {
 			t.Errorf("GET %s: %d", p, r.code)
 		}
@@ -418,7 +419,10 @@ func TestRBACMatrix(t *testing.T) {
 		fmt.Sprintf("/admin/accounts/%d/access", s.acc[foreign]), fmt.Sprintf("/admin/users/%d/access", uid), "/admin/settings",
 		"/admin/servers/new", fmt.Sprintf("/admin/accounts/%d/secret", s.acc[own]),
 		"/admin/servers/1/api-key", "/admin/servers/1/service-account", "/admin/servers/1/test-api", "/admin/servers/1/discover",
-		"/admin/servers/1/removed", "/admin/import", "/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/sync"} {
+		"/admin/servers/1/removed", "/admin/import", "/admin/import/1/accounts", "/admin/import/1/auth", "/admin/import/1/sync",
+		"/admin/import/1/retest", "/admin/accounts/retest", fmt.Sprintf("/admin/accounts/%d/purge", s.acc[own]),
+		fmt.Sprintf("/admin/accounts/%d/retention", s.acc[own]), fmt.Sprintf("/admin/accounts/%d/auth", s.acc[own]),
+		"/admin/guards/1/apply", "/admin/guards/1/keep", "/admin/notifications/new", "/admin/notifications/settings", "/admin/notifications/1/test"} {
 		if r := c.post("/profile", p, url.Values{"role": {"admin"}, "account_id": {fmt.Sprint(s.acc[foreign])}}); r.code != 403 {
 			t.Errorf("POST %s: %d", p, r.code)
 		}

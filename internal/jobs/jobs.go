@@ -163,7 +163,7 @@ func (j *Jobs) CheckProviders(ctx context.Context) error {
 		for _, r := range removed {
 			gone[r.ID] = true
 			if _, err := j.Store.Emit(ctx, store.Event{Kind: store.EvAccountRemoved, Severity: "warning",
-				Open: fmt.Sprintf("removed:acc:%d", r.ID),
+				Open:   fmt.Sprintf("removed:acc:%d", r.ID),
 				Params: map[string]any{"account_id": r.ID, "email": r.Email, "reason": r.Reason, "server_id": sv.ID}}); err != nil {
 				return err
 			}

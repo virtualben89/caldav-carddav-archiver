@@ -402,7 +402,6 @@ func (s *Server) adminAuditCSV(w http.ResponseWriter, r *http.Request, a *Auth) 
 		return
 	}
 	af.Before = 0
-	s.audit(r.Context(), a.User.Actor(), "audit.export", "", "", map[string]any{"filter": form.query().Encode()})
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", contentDisposition("audit-"+time.Now().In(s.opts.Location).Format("20060102-1504")+".csv"))
 	w.Header().Set("Cache-Control", "no-store")
@@ -424,6 +423,7 @@ func (s *Server) adminAuditCSV(w http.ResponseWriter, r *http.Request, a *Auth) 
 	if err != nil {
 		s.opts.Logger.Error("audit export failed", "request_id", RequestID(r.Context()), "err", err)
 	}
+	s.audit(r.Context(), a.User.Actor(), "audit.export", "", "", map[string]any{"filter": form.query().Encode(), "rows": n, "complete": err == nil})
 }
 
 // prettyJSON indents audit details for display (escaped by the template).

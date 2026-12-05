@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -376,7 +377,12 @@ func (s *Store) SetSettings(ctx context.Context, actor string, values map[string
 			if v == nil {
 				_, err = tx.Exec(ctx, `DELETE FROM settings WHERE key=$1`, k)
 			} else {
-				_, err = tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, k, v)
+				// Marshal explicitly: pgx would send a Go string as raw (invalid) JSON text.
+				b, merr := json.Marshal(v)
+				if merr != nil {
+					return merr
+				}
+				_, err = tx.Exec(ctx, `INSERT INTO settings (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, k, string(b))
 			}
 			if err != nil {
 				return err
