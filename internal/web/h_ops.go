@@ -19,6 +19,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/importer"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/syncer"
 )
 
 // --- withheld deletions (safety guard overrides) ---
@@ -502,3 +503,6 @@ func (s *Server) health(ctx context.Context, accs []store.AccountView) (*healthD
 	}
 	return h, nil
 }
+
+// Err localizes a stored sync error text (guard messages, error category).
+func (p *Page) Err(text string) string { return syncer.Localize(text, p.T) }

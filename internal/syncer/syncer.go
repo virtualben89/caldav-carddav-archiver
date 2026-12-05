@@ -153,7 +153,7 @@ func (s *Syncer) SyncAccount(ctx context.Context, accountID int64, actor string)
 	switch {
 	case fatal != nil:
 		sum.Status = "failed"
-		sum.Errors = append([]string{fatal.Error()}, sum.Errors...)
+		sum.Errors = append([]string{tagged(fatal)}, sum.Errors...)
 	case len(sum.Errors) > 0:
 		sum.Status = "partial"
 	default:
@@ -278,13 +278,12 @@ func (s *Syncer) run(ctx context.Context, log *slog.Logger, acc store.Account, s
 				s.resolveGuard(ctx, log, acc.ID, c.ID)
 			default:
 				withheld++
-				msg := fmt.Sprintf("safety guard: all %d %s collections vanished at once; not marking them deleted", len(cols), kind)
+				msg := fmt.Sprintf(fmtGuardCols, len(cols), kind)
 				s.withhold(ctx, log, acc, c.ID, "collection", msg, 1, 0, nil)
 			}
 		}
 		if withheld > 0 {
-			sum.Errors = append(sum.Errors, fmt.Sprintf(
-				"safety guard: all %d %s collections vanished at once; not marking them deleted", withheld, kind))
+			sum.Errors = append(sum.Errors, fmt.Sprintf(fmtGuardCols, withheld, kind))
 		}
 		if len(del) > 0 {
 			if err := s.st.MarkCollectionsDeleted(ctx, del); err != nil {
@@ -312,7 +311,7 @@ func (s *Syncer) run(ctx context.Context, log *slog.Logger, acc store.Account, s
 			if ctx.Err() != nil {
 				return fmt.Errorf("collection %s: %w", rc.Href, err)
 			}
-			sum.Errors = append(sum.Errors, fmt.Sprintf("collection %s: %v", rc.Href, err))
+			sum.Errors = append(sum.Errors, fmt.Sprintf("collection %s: %s", rc.Href, tagged(err)))
 		}
 	}
 	return nil
@@ -360,10 +359,10 @@ func GuardDeletions(full bool, listed, active, toDelete, pct, minN int) error {
 		return nil
 	}
 	if full && listed == 0 && active > 0 {
-		return fmt.Errorf("safety guard: server listed 0 items but the archive has %d; deletions not applied", active)
+		return fmt.Errorf(fmtGuardEmpty, active)
 	}
 	if toDelete*100 > active*pct && toDelete > minN {
-		return fmt.Errorf("safety guard: %d of %d items would be deleted (more than %d%% and more than %d); deletions not applied",
+		return fmt.Errorf(fmtGuardItems,
 			toDelete, active, pct, minN)
 	}
 	return nil

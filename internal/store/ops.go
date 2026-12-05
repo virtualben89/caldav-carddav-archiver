@@ -3,11 +3,14 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -318,10 +321,42 @@ func (s *Store) GuardItems(ctx context.Context, colID int64, limit int) ([]Guard
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (GuardItem, error) {
+	items, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (GuardItem, error) {
 		var x GuardItem
 		return x, r.Scan(&x.ID, &x.Href, &x.Kind, &x.Title)
 	})
+	slices.SortStableFunc(items, func(a, b GuardItem) int { return naturalCmp(a.Title, b.Title) })
+	return items, err
+}
+
+// naturalCmp compares case-insensitively with digit runs as numbers (s2 < s10).
+func naturalCmp(a, b string) int {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	for a != "" && b != "" {
+		da, db := digitRun(a), digitRun(b)
+		if da > 0 && db > 0 {
+			x, y := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if c := cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y)); c != 0 {
+				return c
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		if a[0] != b[0] {
+			return cmp.Compare(a[0], b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// digitRun is the length of the leading ASCII digit run of s.
+func digitRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
 }
 
 // --- collection deletion history ---

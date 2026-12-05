@@ -12,7 +12,7 @@
   <h3>{{$.T "health.failing_title"}}</h3>
   <ul class="plain">
     {{range .Failing}}<li><a href="/admin/accounts/{{.ID}}">{{.Email}}</a> <span class="badge st-failed">{{$.TN "sync.failures" .Failures}}</span>
-      <span class="small muted">{{$.T "sync.next_attempt"}}: {{$.NextSync .}}</span>{{with .LastError}}<div class="error-text small">{{short . 160}}</div>{{end}}</li>{{end}}
+      <span class="small muted">{{$.T "sync.next_attempt"}}: {{$.NextSync .}}</span>{{with .LastError}}<div class="error-text small">{{short ($.Err .) 160}}</div>{{end}}</li>{{end}}
   </ul>
   {{end}}
   {{if .Next}}
@@ -60,7 +60,7 @@
     {{range .Data.Accounts}}
       <tr>
         <td><a href="/archive/accounts/{{.ID}}">{{.Email}}</a>{{if not .Enabled}} <span class="badge muted">{{$.T "acc.disabled"}}</span>{{end}}
-          {{with .LastError}}<div class="error-text small">{{short . 160}}</div>{{end}}</td>
+          {{with .LastError}}<div class="error-text small">{{short ($.Err .) 160}}</div>{{end}}</td>
         <td><span class="badge st-{{or .LastStatus "never"}}">{{$.St .LastStatus}}</span></td>
         <td>{{$.Time .LastSyncAt}}</td>
         <td class="num">{{.Collections}}</td><td class="num">{{.Items}}</td><td class="num">{{.Versions}}</td><td class="num">{{.Deleted}}</td>

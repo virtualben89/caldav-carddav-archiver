@@ -11,7 +11,7 @@
     <div><dt>{{$.T "guards.detected"}}</dt><dd>{{$.Time .DetectedAt}}</dd></div>
     <div><dt>{{$.T "guards.updated"}}</dt><dd>{{$.Time .UpdatedAt}}</dd></div>
   </dl>
-  <p class="small error-text">{{.Reason}}</p>
+  <p class="small error-text">{{$.Err .Reason}}</p>
   {{if .Items}}
   <details>
     <summary>{{$.TN "guards.items" (len .Items)}}</summary>
@@ -23,6 +23,7 @@
   {{if .Override}}
   <p><span class="badge st-running">{{$.T "guards.approved"}}</span> {{$.T "guards.approved_hint"}}</p>
   {{else}}
+  <p class="hint"><strong>{{$.T "guards.apply_label"}}</strong> {{$.T "guards.apply_hint"}}<br><strong>{{$.T "guards.keep_label"}}</strong> {{$.T "guards.keep_hint"}}</p>
   <div class="actions">
     <form method="post" action="/admin/guards/{{.CollectionID}}/apply" class="inline">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
@@ -33,7 +34,6 @@
       <button class="btn" type="submit">{{$.T "guards.keep"}}</button>
     </form>
   </div>
-  <p class="hint">{{$.T "guards.actions_hint"}}</p>
   {{end}}
 </section>
 {{else}}

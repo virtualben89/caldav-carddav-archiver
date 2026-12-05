@@ -227,3 +227,18 @@ ul.health li.bad { border-left-color: var(--err); }
 .chan-form:has(#kind option[value="webhook"]:checked) .kf:not(.k-webhook) { display: none; }
 table.audit pre.raw { max-width: 32rem; max-height: 20rem; overflow: auto; margin: .3rem 0 0; }
 details > summary { cursor: pointer; }
+
+/* M5 polish */
+input[type="number"] { max-width: 8rem; }
+.guard-actions { margin: .5rem 0; }
+.guard-actions dt { font-weight: 650; }
+table.audit td.wrap-any { hyphens: none; }
+@media (max-width: 40rem) {
+  /* Stacked rows: time + actor on one line, action below, then target and details. */
+  table.audit, table.audit tbody, table.audit tr, table.audit td { display: block; }
+  table.audit thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.audit tr { display: grid; grid-template-columns: auto 1fr; column-gap: .75rem; padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
+  table.audit td { padding: .1rem 0; border: 0; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+  table.audit td:nth-child(n+3) { grid-column: 1 / -1; }
+  table.audit td:nth-child(2) { text-align: right; }
+}

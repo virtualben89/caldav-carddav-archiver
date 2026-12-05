@@ -7,7 +7,7 @@
   {{else}}
     <p><span class="badge st-{{or $st.LastStatus "never"}}">{{.St $st.LastStatus}}</span>
     {{if $st.LastSyncAt}}<span class="muted">{{.T "sync.last"}} {{$.Time $st.LastSyncAt}}</span>{{end}}</p>
-    {{with $st.LastError}}<p class="error-text">{{.}}</p>{{end}}
+    {{with $st.LastError}}<p class="error-text">{{$.Err .}}</p>{{end}}
     {{if $st.Enabled}}<p class="muted small">{{if $st.Failures}}{{.TN "sync.failures" $st.Failures}} · {{.T "sync.next_attempt"}}{{else}}{{.T "sync.next"}}{{end}}: {{.NextSync $st.Account}}</p>{{end}}
   {{end}}
   {{if not $st.Available}}<p class="muted">{{.T "sync.unavailable"}}</p>{{end}}
@@ -88,7 +88,7 @@
       <td>{{$.Time .StartedAt}}</td><td>{{.AccountEmail}}</td>
       <td><span class="badge st-{{.Status}}">{{$.St .Status}}</span></td>
       <td class="num">{{.Counts.New}}</td><td class="num">{{.Counts.Changed}}</td><td class="num">{{.Counts.Deleted}}</td>
-      <td class="small">{{or (short .Error 200) $.Dash}}</td>
+      <td class="small">{{or (short ($.Err .Error) 200) $.Dash}}</td>
     </tr>
   {{end}}
   </tbody>

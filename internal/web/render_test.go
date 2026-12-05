@@ -32,7 +32,7 @@ func samplePages(t *testing.T) map[string]any {
 	acc3 := acc2
 	acc3.ID, acc3.Enabled, acc3.LastSyncAt, acc3.ServerCred = 3, true, &now, true
 	guards := []guardRow{{Guard: store.Guard{CollectionID: 1, AccountID: 1, AccountEmail: "alice@example.com", CollectionName: "Work <b>",
-		Scope: "items", Reason: "safety guard: 40 of 50 items would be deleted", Withheld: 40, Active: 50, DetectedAt: now, UpdatedAt: now},
+		Scope: "items", Reason: "safety guard: 40 of 50 items would be deleted (more than 50% and more than 10); deletions not applied", Withheld: 40, Active: 50, DetectedAt: now, UpdatedAt: now},
 		Items: []store.GuardItem{{ID: 1, Href: "/c/1.ics", Kind: "event", Title: "Meeting <b>"}, {ID: 2, Href: "/c/2.vcf", Kind: "contact"}}},
 		{Guard: store.Guard{CollectionID: 2, AccountID: 1, AccountEmail: "a@x", CollectionHref: "/card/", Scope: "collection", Reason: "all vanished",
 			DetectedAt: now, UpdatedAt: now, Override: "apply"}}}
@@ -239,7 +239,17 @@ func TestRenderAllPagesBothLanguages(t *testing.T) {
 	if !strings.Contains(pages["dashboard/de"], `lang="de"`) || !strings.Contains(pages["dashboard/en"], `hx-headers='{"X-CSRF-Token":"tok"}'`) {
 		t.Fatal("lang or CSRF header missing")
 	}
+	// Guard reasons are stored in English and rendered localized from their numbers.
+	if g := pages["admin_guards/de"]; !strings.Contains(g, "Sicherheitsstopp: 40 von 50 Einträgen") || strings.Contains(g, "safety guard") {
+		t.Fatal("guard reason not localized (de)")
+	}
+	if !strings.Contains(pages["admin_guards/en"], "Safety guard: 40 of 50 items") {
+		t.Fatal("guard reason not localized (en)")
+	}
 	for name, body := range pages {
+		if plain := strings.ReplaceAll(body, "sysAccount", ""); strings.HasSuffix(name, "/de") && (strings.Contains(plain, "Collection") || strings.Contains(plain, "Account")) {
+			t.Errorf("%s: English terminology in German UI", name)
+		}
 		if strings.Contains(body, "style=") || strings.Contains(body, "<script>") || strings.Contains(body, "hx-on") {
 			t.Errorf("%s: inline style/script found", name)
 		}

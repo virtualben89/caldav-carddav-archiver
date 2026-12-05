@@ -45,7 +45,7 @@ func (p *Page) T(key string, args ...any) string {
 		p.s.onMissing(p.Lang, key)
 		msg = p.s.catalog.T(p.Lang, key)
 	}
-	if len(args) > 0 {
+	if len(args) > 0 && strings.Contains(msg, "%") { // "one" forms may omit the count
 		return fmt.Sprintf(msg, args...)
 	}
 	return msg
