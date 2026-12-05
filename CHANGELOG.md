@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.3.0...v0.4.0) (2026-12-05)
+
+
+### Features
+
+* full-text search and ZIP export with point-in-time state (M3) ([#7](https://github.com/virtualben89/caldav-carddav-archiver/issues/7)) ([261748a](https://github.com/virtualben89/caldav-carddav-archiver/commit/261748abe711fec6ac320b56e98489d668cc50c3))
+
 ## [0.3.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.2.0...v0.3.0) (2026-12-05)
 
 
