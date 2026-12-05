@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.4.0...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* Mailcow and Stalwart providers, import wizard and service-account mode (M4) ([#9](https://github.com/virtualben89/caldav-carddav-archiver/issues/9)) ([0d3a484](https://github.com/virtualben89/caldav-carddav-archiver/commit/0d3a484aeda8ccd8d1d91444e4fb23d84e93f656))
+
 ## [0.4.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.3.0...v0.4.0) (2026-12-05)
 
 
