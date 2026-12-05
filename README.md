@@ -8,7 +8,7 @@ A one-way **CalDAV/CardDAV archive**: it periodically pulls calendars, tasks and
 
 ## Status
 
-**Early development, milestone M2 (web UI).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion marking, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, and an archive browser with version history, raw view, diff and download. Not yet: search and ZIP export (M3), provider import (M4). Not ready for production data.
+**Early development, milestone M3 (search + export).** Working: PostgreSQL schema + migrations, encrypted credentials, CalDAV/CardDAV discovery and incremental sync (events, tasks, contacts) with full versioning and deletion history, a scheduler in `serve`, and a server-rendered web UI (English/German): login with mandatory TOTP for admins, users and roles, servers and accounts management with "test connection" and "sync now", dashboard, an archive browser with version history, raw view, diff and download, full-text search across all visible accounts, and ZIP export of accounts or collections (also as of a past point in time, web and CLI). Not yet: provider import (M4). Not ready for production data.
 
 ## Roadmap
 
@@ -68,6 +68,41 @@ arch account list
 
 Stalwart service-account mode: `--auth-mode service_account --username 'alice@example.com%archiver@example.com'` with the password of the `archiver` account (which needs the `impersonate` permission). The scheduler in `serve` syncs every enabled account each `ARCHIVER_SYNC_INTERVAL` (per-account `--interval` overrides). Other commands: `account enable|disable ID`, `server list`, `sync --all`, `migrate`, `rotate-key`; `archiver <command> --help` shows flags.
 
+### Search
+
+Search (top navigation) covers summary, description, location, organizer, attendees, name, e-mails, phones, organization and categories. Case and accents are ignored (`Renee` finds `Renée`).
+
+| Input | Meaning |
+|---|---|
+| `team besprech` | all words; the last one also as a prefix (finds "Besprechung") |
+| `"budget review"` | exact phrase |
+| `budget OR review` | either word |
+| `budget -review` | without "review" |
+
+If a plain-word search finds nothing and PostgreSQL has `pg_trgm`, a similarity search follows (substrings and typos in summary, location, name, organization, e-mails; words of 3+ characters); the result says so. Filters: account, collection, type, date range (events and tasks overlapping the range; contacts are not date-filtered), include deleted items, and "all versions" (finds text that only existed in an older version and links to it). Results are bookmarkable GET URLs, 25 per page, counted up to 1000. Users only ever see results from accounts assigned to them.
+
+### Export
+
+Account and collection pages have an "Export (ZIP)" button; the Export page adds a point in time and "include deleted items". Each export is audited and streamed (no temporary files). ZIP contents:
+
+```
+<account>/<collection>/<uid>.ics|.vcf   one file per item (sanitized, collision-safe names)
+<account>/<collection>/deleted/…        deleted items (only with "include deleted")
+<account>/<collection>.ics              one VCALENDAR with all events/tasks (VTIMEZONEs deduplicated)
+<account>/<collection>.vcf              all vCards of an address book
+manifest.json                           export time, instance, app version, point in time,
+                                        per file: uid, href, version, sha256, fetched_at, deleted
+```
+
+With a point in time (in `ARCHIVER_TIMEZONE`), every item is exported in the version that was current then, items deleted at that moment are left out (or go to `deleted/`), and items created later are absent. On the CLI (as admin, audit actor `cli`):
+
+```sh
+arch export --account 1 --out - > alice.zip
+arch export --account 1 --collection 3 --at 2026-11-01T12:00:00+01:00 --include-deleted --out - > cal-november.zip
+```
+
+`--out FILE` refuses to overwrite an existing file; with the read-only container filesystem use `--out -`.
+
 Key rotation: set the new key as `ARCHIVER_MASTER_KEY`, the old one as `ARCHIVER_MASTER_KEY_OLD`, run `archiver rotate-key`, then remove the old key.
 
 ## Configuration
@@ -83,6 +118,7 @@ Every variable can also be given as `<NAME>_FILE` (path to a file holding the va
 | `ARCHIVER_SYNC_INTERVAL` | `1h` | Default interval between syncs of an account (Go duration, ≥ 1m) |
 | `ARCHIVER_FULL_RESYNC_INTERVAL` | `24h` | How often each collection is fully re-listed to catch deletions a server's sync token misses (Go duration, `0` disables) |
 | `ARCHIVER_SYNC_CONCURRENCY` | `4` | Accounts synced in parallel by the scheduler |
+| `ARCHIVER_EXPORT_CONCURRENCY` | `2` | ZIP exports running at the same time in the web UI; further requests get "429 Too many requests" |
 | `ARCHIVER_DELETE_GUARD_PERCENT` | `50` | Safety guard: never mark more than this % of a collection deleted in one sync … |
 | `ARCHIVER_DELETE_GUARD_MIN` | `10` | … when that is also more than this many items |
 | `ARCHIVER_DAV_MAX_RESPONSE_MIB` | `50` | Max size of one DAV response |

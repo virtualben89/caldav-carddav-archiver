@@ -440,6 +440,129 @@ func TestRBACMatrix(t *testing.T) {
 	}
 }
 
+func TestSearchAndExportRBAC(t *testing.T) {
+	e := newEnv(t)
+	s := e.seed()
+	uid, _ := e.createUser("carol", store.RoleUser, false)
+	if err := e.st.SetUserAccounts(context.Background(), "test", uid, []int64{s.acc[0]}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	c.login("carol")
+	own, foreign := 0, 1
+
+	// Search: own hits only, whatever the filters claim.
+	if r := c.get("/search?q=meeting"); r.code != 200 || !strings.Contains(r.body, "Moved <mark>meeting</mark> alice") ||
+		strings.Contains(r.body, "bob@example.com") {
+		t.Fatalf("search own: %d", r.code)
+	}
+	for _, p := range []string{
+		fmt.Sprintf("/search?q=meeting&account=%d", s.acc[foreign]),
+		fmt.Sprintf("/search?q=meeting&collection=%d", s.col[foreign]),
+		fmt.Sprintf("/search?q=secret&scope=all&deleted=1&account=%d", s.acc[foreign]),
+		fmt.Sprintf("/search?collection=%d&scope=all&deleted=1", s.col[foreign]),
+		"/search?q=bob",
+		fmt.Sprintf("/search/collections?account=%d", s.acc[foreign]),
+		"/search/collections",
+		"/export",
+	} {
+		if r := c.get(p); r.code != 200 || strings.Contains(r.body, "bob@example.com") || strings.Contains(r.body, "Cal bob") {
+			t.Errorf("%s: %d or leaks foreign data", p, r.code)
+		}
+	}
+	// All-versions scope links to the matched old version.
+	r := c.get("/search?q=secret&scope=all")
+	if !strings.Contains(r.body, fmt.Sprintf(`href="/archive/items/%d?v=%d"`, s.item[own], s.v1[own])) || !strings.Contains(r.body, "matched in version 1 of 2") {
+		t.Fatal("all-versions link missing")
+	}
+	if r := c.get("/search?q=" + strings.Repeat("x", 257)); r.code != 422 {
+		t.Fatalf("long query: %d", r.code)
+	}
+	if r := c.get("/search?q=x&from=2026-13-45"); r.code != 422 {
+		t.Fatalf("bad date: %d", r.code)
+	}
+	// htmx options for the own account only list its collections.
+	if r := c.get(fmt.Sprintf("/search/collections?account=%d", s.acc[own])); !strings.Contains(r.body, "Cal alice") || strings.Contains(r.body, "<html") {
+		t.Fatal("collection options fragment")
+	}
+
+	// Export: own account and collection stream a ZIP; foreign ones are 404.
+	r = c.post("/export", "/export", url.Values{"account": {fmt.Sprint(s.acc[own])}})
+	if r.code != 200 || r.hdr.Get("Content-Type") != "application/zip" || !strings.HasPrefix(r.body, "PK") ||
+		!regexp.MustCompile(`^attachment; filename="cca-alice@example.com-all-\d{8}-\d{4}\.zip"; filename\*=UTF-8''cca-alice%40example.com-all-`).
+			MatchString(r.hdr.Get("Content-Disposition")) {
+		t.Fatalf("export own: %d %v", r.code, r.hdr)
+	}
+	r = c.post("/export", "/export", url.Values{"collection": {fmt.Sprint(s.col[own])}, "at": {"2020-01-01T00:00"}, "include_deleted": {"1"}})
+	if r.code != 200 || !strings.Contains(r.hdr.Get("Content-Disposition"), "-Cal_alice@example.com-20200101-0000.zip") {
+		t.Fatalf("export collection: %d %v", r.code, r.hdr)
+	}
+	for _, form := range []url.Values{
+		{"account": {fmt.Sprint(s.acc[foreign])}},
+		{"collection": {fmt.Sprint(s.col[foreign])}},
+		{"account": {fmt.Sprint(s.acc[own])}, "collection": {fmt.Sprint(s.col[foreign])}}, // collection decides the account
+		{"account": {"999999"}},
+	} {
+		if r := c.post("/export", "/export", form); r.code != 404 || r.hdr.Get("Content-Type") == "application/zip" {
+			t.Errorf("export %v: %d", form, r.code)
+		}
+	}
+	if r := c.post("/export", "/export", url.Values{}); r.code != 422 {
+		t.Fatalf("export without scope: %d", r.code)
+	}
+	if r := c.post("/export", "/export", url.Values{"account": {fmt.Sprint(s.acc[own])}, "at": {"yesterday"}}); r.code != 422 {
+		t.Fatalf("export bad time: %d", r.code)
+	}
+	if n := auditCount(t, e.st, "export"); n != 2 {
+		t.Fatalf("export audit entries: %d", n)
+	}
+	var details string
+	_ = e.st.Pool.QueryRow(context.Background(), `SELECT details::text FROM audit_log WHERE action='export' AND target_type='collection'`).Scan(&details)
+	if !strings.Contains(details, `"at": "2020-01-01T00:00:00Z"`) || !strings.Contains(details, `"include_deleted": true`) ||
+		!strings.Contains(details, `"items": 0`) {
+		t.Fatalf("audit details: %s", details)
+	}
+
+	// CSRF: no token / forged token / GET never exports.
+	form := url.Values{"account": {fmt.Sprint(s.acc[own])}}
+	if r := c.do(http.MethodPost, "/export", form, nil); r.code != 403 {
+		t.Fatalf("export without CSRF token: %d", r.code)
+	}
+	form.Set("csrf_token", "forged")
+	if r := c.do(http.MethodPost, "/export", form, nil); r.code != 403 {
+		t.Fatalf("export with forged token: %d", r.code)
+	}
+	if r := c.get(fmt.Sprintf("/export?account=%d", s.acc[own])); r.hdr.Get("Content-Type") == "application/zip" {
+		t.Fatal("GET exported")
+	}
+
+	// Concurrency limit: with all slots taken the next export gets a localized 429.
+	for range cap(e.srv.exportSem) {
+		e.srv.exportSem <- struct{}{}
+	}
+	r = c.post("/export", "/export", url.Values{"account": {fmt.Sprint(s.acc[own])}})
+	if r.code != 429 || !strings.Contains(r.body, "Too many exports") {
+		t.Fatalf("concurrency limit: %d", r.code)
+	}
+	for range cap(e.srv.exportSem) {
+		<-e.srv.exportSem
+	}
+	if auditCount(t, e.st, "export") != 2 {
+		t.Fatal("rejected exports were audited as exports")
+	}
+
+	// Admin sees everything in search.
+	_, adminSecret := e.createUser("admin2", store.RoleAdmin, true)
+	a := e.client()
+	a.loginTOTP("admin2", adminSecret)
+	if r := a.get("/search?q=meeting"); !strings.Contains(r.body, "bob@example.com") || !strings.Contains(r.body, "alice@example.com") {
+		t.Fatal("admin search incomplete")
+	}
+	if r := a.post("/export", "/export", url.Values{"account": {fmt.Sprint(s.acc[foreign])}}); r.code != 200 {
+		t.Fatalf("admin export: %d", r.code)
+	}
+}
+
 func TestAdminUserManagementAndLastAdmin(t *testing.T) {
 	e := newEnv(t)
 	adminID, secret := e.createUser("root", store.RoleAdmin, true)

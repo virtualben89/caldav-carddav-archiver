@@ -9,7 +9,16 @@
   <div><dt>{{.T "count.items"}}</dt><dd>{{$a.Items}}</dd></div>
   <div><dt>{{.T "count.versions"}}</dt><dd>{{$a.Versions}}</dd></div>
 </dl>
-{{if .Admin}}<p><a href="/admin/accounts/{{$a.ID}}">{{.T "acc.manage"}}</a></p>{{end}}
+<div class="actions">
+  <form method="post" action="/export" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="account" value="{{$a.ID}}">
+    <button class="btn" type="submit">{{.T "export.zip_account"}}</button>
+  </form>
+  <a href="/export?account={{$a.ID}}">{{.T "export.options"}}</a>
+  <a href="/search?account={{$a.ID}}">{{.T "search.in_account"}}</a>
+  {{if .Admin}}<a href="/admin/accounts/{{$a.ID}}">{{.T "acc.manage"}}</a>{{end}}
+</div>
 
 <h2>{{.T "count.collections"}}</h2>
 {{if .Data.Collections}}

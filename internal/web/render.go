@@ -129,6 +129,7 @@ var funcs = template.FuncMap{
 	"list": func(v ...string) []string { return v },
 	"add":  func(a, b int) int { return a + b },
 	"dur":  fmtDur,
+	"hl":   highlight,
 	"has": func(list []int64, id int64) bool {
 		for _, x := range list {
 			if x == id {
@@ -284,7 +285,16 @@ func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, status i
 
 // errorPage renders a localized error page without internal details.
 func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int) {
-	key := "error.500"
+	s.errorPageKey(w, r, status, "")
+}
+
+// errorPageKey is errorPage with a specific message key (default by status).
+func (s *Server) errorPageKey(w http.ResponseWriter, r *http.Request, status int, key string) {
+	if key != "" {
+		s.renderError(w, r, status, key)
+		return
+	}
+	key = "error.500"
 	switch status {
 	case http.StatusForbidden:
 		key = "error.403"
@@ -295,6 +305,10 @@ func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int) {
 	case http.StatusBadRequest:
 		key = "error.400"
 	}
+	s.renderError(w, r, status, key)
+}
+
+func (s *Server) renderError(w http.ResponseWriter, r *http.Request, status int, key string) {
 	p := s.page(r, key+".title", map[string]string{"Key": key})
 	t, ok := s.pages["error"]
 	var buf bytes.Buffer

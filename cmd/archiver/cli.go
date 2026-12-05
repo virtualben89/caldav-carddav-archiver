@@ -21,6 +21,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/config"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/db"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/export"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/syncer"
@@ -492,6 +493,77 @@ func cmdSync(ctx context.Context, args []string) error {
 	if bad > 0 {
 		return fmt.Errorf("%d of %d syncs not successful", bad, len(ids))
 	}
+	return nil
+}
+
+// --- export ---
+
+func cmdExport(ctx context.Context, args []string) error {
+	fs := newFlags("export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-",
+		"Write an account or collection as ZIP (same format as the web export).")
+	accountID := fs.Int64("account", 0, "account ID (required)")
+	collectionID := fs.Int64("collection", 0, "only this collection of the account")
+	atFlag := fs.String("at", "", "point in time, RFC 3339 (e.g. 2026-12-01T12:00:00+01:00); default now")
+	includeDeleted := fs.Bool("include-deleted", false, "include deleted items (in deleted/ folders)")
+	out := fs.String("out", "", `output file, or "-" for stdout (required)`)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *accountID <= 0 || *out == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("--account and --out are required")
+	}
+	var at *time.Time
+	if *atFlag != "" {
+		t, err := time.Parse(time.RFC3339, *atFlag)
+		if err != nil {
+			return errors.New("--at: expected RFC 3339, e.g. 2026-12-01T12:00:00Z")
+		}
+		at = &t
+	}
+	a, err := setupDB(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer a.close()
+
+	w := io.Writer(os.Stdout)
+	var f *os.File
+	if *out != "-" {
+		if f, err = os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+			return err
+		}
+		w = f
+	}
+	res, err := export.Write(ctx, a.st, store.Viewer{Admin: true}, w, export.Options{AccountID: *accountID, CollectionID: *collectionID,
+		At: at, IncludeDeleted: *includeDeleted, Instance: a.cfg.InstanceName, AppVersion: version})
+	if f != nil {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(*out) // never leave a truncated ZIP behind
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) { // nothing was exported, so nothing to audit (like the web 404)
+		return errors.New("account or collection not found (the collection must belong to the account)")
+	}
+	details := map[string]any{"account_id": *accountID, "collection_id": *collectionID, "include_deleted": *includeDeleted,
+		"items": res.Items, "complete": err == nil}
+	if at != nil {
+		details["at"] = at.UTC().Format(time.RFC3339)
+	}
+	target, targetID := "account", strconv.FormatInt(*accountID, 10)
+	if *collectionID > 0 {
+		target, targetID = "collection", strconv.FormatInt(*collectionID, 10)
+	}
+	if aerr := store.Audit(context.WithoutCancel(ctx), a.st.Pool, actorCLI, "export", target, targetID, details); aerr != nil && err == nil {
+		err = aerr
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "exported %d items of %s as of %s\n", res.Items, res.Account, res.At.Format(time.RFC3339))
 	return nil
 }
 

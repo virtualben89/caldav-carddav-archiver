@@ -31,6 +31,8 @@ commands:
   account add|list|enable|disable|test
                               manage archived accounts
   sync --account ID | --all   sync now and print a summary
+  export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-
+                              write an account or collection as ZIP
   user create-admin|list|reset-password|reset-2fa|disable|enable
                               manage web UI users (bootstrap and recovery)
   rotate-key                  re-encrypt secrets from ARCHIVER_MASTER_KEY_OLD to ARCHIVER_MASTER_KEY
@@ -78,6 +80,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return cmdAccount(ctx, args)
 	case "sync":
 		return cmdSync(ctx, args)
+	case "export":
+		return cmdExport(ctx, args)
 	case "rotate-key":
 		return cmdRotateKey(ctx, args)
 	case "user":
@@ -108,6 +112,8 @@ func serve(ctx context.Context) error {
 		InstanceName:   a.cfg.InstanceName,
 		SyncInterval:   a.cfg.SyncInterval,
 		Location:       a.cfg.Location,
+
+		ExportConcurrency: a.cfg.ExportConcurrency,
 	}
 	if a.st != nil {
 		opts.Ready = func(ctx context.Context) error { return a.st.Pool.Ping(ctx) }

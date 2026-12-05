@@ -1,0 +1,67 @@
+{{define "content"}}{{$d := .Data}}
+<h1>{{.T "search.title"}}</h1>
+<form method="get" action="/search" class="filters" role="search" aria-describedby="search-hint">
+  <div class="grow">
+    <label for="q">{{.T "search.query"}}</label>
+    <input id="q" name="q" type="search" value="{{$d.Q}}" maxlength="256" spellcheck="false">
+  </div>
+  {{template "scope_selects" .}}
+  <div>
+    <label for="kind">{{.T "items.kind"}}</label>
+    <select id="kind" name="kind">
+      <option value="">{{.T "items.kind_all"}}</option>
+      {{range $k := (list "event" "todo" "contact")}}<option value="{{$k}}"{{if eq $k $d.Kind}} selected{{end}}>{{$.T (printf "kind.%s" $k)}}</option>{{end}}
+    </select>
+  </div>
+  <div>
+    <label for="from">{{.T "search.from"}}</label>
+    <input id="from" name="from" type="date" value="{{$d.From}}" aria-describedby="range-hint">
+  </div>
+  <div>
+    <label for="to">{{.T "search.to"}}</label>
+    <input id="to" name="to" type="date" value="{{$d.To}}" aria-describedby="range-hint">
+  </div>
+  <fieldset>
+    <legend>{{.T "search.scope"}}</legend>
+    <div class="check"><input id="scope-current" name="scope" type="radio" value="current"{{if not $d.AllVersions}} checked{{end}}><label for="scope-current">{{.T "search.scope_current"}}</label></div>
+    <div class="check"><input id="scope-all" name="scope" type="radio" value="all"{{if $d.AllVersions}} checked{{end}}><label for="scope-all">{{.T "search.scope_all"}}</label></div>
+  </fieldset>
+  <div class="check">
+    <input id="deleted" name="deleted" type="checkbox" value="1"{{if $d.Deleted}} checked{{end}}>
+    <label for="deleted">{{.T "items.include_deleted"}}</label>
+  </div>
+  <div><button class="btn primary" type="submit">{{.T "search.submit"}}</button></div>
+</form>
+<p id="range-hint" class="hint">{{.T "search.range_hint"}}</p>
+<p id="search-hint" class="hint">{{.T "search.syntax"}}</p>
+
+{{if $d.Searched}}
+<p class="muted" role="status">{{if $d.Res.Capped}}{{.T "search.count_capped" $d.Res.Total}}{{else}}{{.T "search.count" $d.Res.Total}}{{end}}{{if eq $d.Res.Mode "trgm"}} · {{.T "search.fuzzy"}}{{end}}</p>
+{{if $d.Res.Hits}}
+<ol class="results">
+{{range $d.Res.Hits}}
+  <li class="result{{if .DeletedAt}} deleted{{end}}">
+    <div class="result-head">
+      <a href="/archive/items/{{.ItemID}}{{if not .Current}}?v={{.VersionID}}{{end}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a>
+      <span class="badge">{{$.T (printf "kind.%s" .Kind)}}</span>
+      {{if .DeletedAt}}<span class="badge st-failed">{{$.T "items.deleted"}}</span>{{end}}
+      {{if not .Current}}<span class="badge st-partial">{{$.T "search.matched_version" .VersionNo .Versions}}</span>{{end}}
+    </div>
+    <div class="muted small">{{.AccountEmail}} › {{.CollectionName}} ·
+      {{if eq .Kind "contact"}}{{or .Email .Org $.Dash}}{{if and .Email .Org}} · {{.Org}}{{end}}{{else if .Start}}{{$.Date .Start}}{{else}}{{$.Date .Due}}{{end}}</div>
+    {{with .Snippet}}<p class="snippet">{{hl .}}</p>{{end}}
+  </li>
+{{end}}
+</ol>
+<nav class="pager" aria-label="{{.T "items.pages"}}">
+  {{if $d.PrevURL}}<a href="{{$d.PrevURL}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
+  <span>{{.T "items.page" $d.Page $d.Pages}}</span>
+  {{if $d.NextURL}}<a href="{{$d.NextURL}}" rel="next">{{.T "items.next"}} ›</a>{{end}}
+</nav>
+{{else}}
+<p class="empty">{{.T "search.none"}}</p>
+{{end}}
+{{else}}
+<p class="empty">{{.T "search.start"}}</p>
+{{end}}
+{{end}}

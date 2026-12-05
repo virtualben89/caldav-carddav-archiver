@@ -33,6 +33,8 @@ type Config struct {
 	SyncInterval    time.Duration // default interval between account syncs
 	SyncConcurrency int           // max accounts synced in parallel
 
+	ExportConcurrency int // max ZIP exports running at the same time
+
 	FullResyncInterval time.Duration // full reconciliation per collection, 0 disables
 
 	// Archive safety guard: a sync never deletes more than DeleteGuardPercent
@@ -127,6 +129,7 @@ func Load(getenv func(string) string) (*Config, error) {
 		return n
 	}
 	c.SyncConcurrency = posInt("ARCHIVER_SYNC_CONCURRENCY", 4, 64)
+	c.ExportConcurrency = posInt("ARCHIVER_EXPORT_CONCURRENCY", 2, 64)
 	c.DeleteGuardPercent = posInt("ARCHIVER_DELETE_GUARD_PERCENT", 50, 100)
 	c.DeleteGuardMin = posInt("ARCHIVER_DELETE_GUARD_MIN", 10, 1_000_000)
 	c.DAVMaxResponseBytes = int64(posInt("ARCHIVER_DAV_MAX_RESPONSE_MIB", 50, 4096)) << 20
