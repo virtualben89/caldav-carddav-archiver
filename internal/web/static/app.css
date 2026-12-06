@@ -154,7 +154,9 @@ a mark { color: var(--text); } /* link blue on the brighter dark mark would drop
 .badge.kind-event { background: var(--ev-bg); color: var(--ev); }
 .badge.kind-todo { background: var(--td-bg); color: var(--td); }
 .badge.kind-contact { background: var(--ct-bg); color: var(--ct); }
-.badge.st-success { background: var(--ok-bg); color: var(--ok); }
+.badge.st-success, .badge.st-done { background: var(--ok-bg); color: var(--ok); }
+.badge.restored { background: var(--ev-bg); color: var(--ev); text-transform: none; letter-spacing: 0; }
+.syncbox progress { width: 100%; height: .75rem; accent-color: var(--accent); }
 .badge.st-partial, .badge.st-running { background: var(--warn-bg); color: var(--warn); }
 .badge.st-failed { background: var(--err-bg); color: var(--err); }
 

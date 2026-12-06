@@ -33,6 +33,7 @@
     <tr{{if .DeletedAt}} class="deleted"{{end}}>
       <td><a href="/archive/collections/{{.ID}}">{{or .DisplayName .Href}}</a>
         {{if .DeletedAt}} <span class="badge st-failed">{{$.T "col.deleted_since"}} {{$.Time .DeletedAt}}</span>{{end}}
+        {{if .RestoredBy}} <span class="badge restored">{{$.T "restore.badge" .RestoredBy}}</span>{{end}}
         {{with .Description}}<div class="muted small">{{short . 120}}</div>{{end}}</td>
       <td>{{$.T (printf "kind.%s" .Kind)}}</td>
       <td class="num">{{.Items}}</td><td class="num">{{.Deleted}}</td><td>{{$.Time .LastSeenAt}}</td>

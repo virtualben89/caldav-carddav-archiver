@@ -111,6 +111,14 @@ func (s *Server) writeMetrics(ctx context.Context, b *bytes.Buffer) error {
 		metrics.Header(b, m.name, m.help, "gauge")
 		metrics.Sample(b, m.name, nil, float64(m.v))
 	}
+	jobs, err := s.st.RestoreJobCounts(ctx)
+	if err != nil {
+		return err
+	}
+	metrics.Header(b, "archiver_restore_jobs", "Restore jobs by status (all time).", "gauge")
+	for _, st := range store.JobStatuses {
+		metrics.Sample(b, "archiver_restore_jobs", [][2]string{{"status", st}}, float64(jobs[st]))
+	}
 	labels := func(a store.AccountMetric) [][2]string {
 		l := [][2]string{{"account_id", strconv.FormatInt(a.ID, 10)}}
 		if s.opts.MetricsAccountLabels == "email" {

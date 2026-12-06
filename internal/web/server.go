@@ -18,6 +18,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/auth"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/i18n"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/restore"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
@@ -55,7 +56,8 @@ type Options struct {
 	Store     *store.Store
 	Box       *secrets.Box
 	Syncer    Syncer
-	Scheduler Scheduler // nil: no "sync now"
+	Scheduler Scheduler       // nil: no "sync now"
+	Restore   *restore.Engine // nil: restore pages show the feature as unavailable
 
 	BaseURL      string
 	CookieSecure bool
@@ -257,6 +259,16 @@ func (s *Server) routes(mux *http.ServeMux) {
 	h("POST /admin/notifications/{id}", lvAdmin, s.adminChannelSave)
 	h("POST /admin/notifications/{id}/delete", lvAdmin, s.adminChannelDelete)
 	h("POST /admin/notifications/{id}/test", lvAdmin, s.adminChannelTest)
+
+	h("GET /admin/restore", lvAdmin, s.restoreJobs)
+	h("GET /admin/restore/new", lvAdmin, s.restoreForm)
+	h("POST /admin/restore/preview", lvAdmin, s.restorePreview)
+	h("POST /admin/restore/start", lvAdmin, s.restoreStart)
+	h("GET /admin/restore/{id}", lvAdmin, s.restoreJob)
+	h("GET /admin/restore/{id}/progress", lvAdmin, s.restoreProgress)
+	h("POST /admin/restore/{id}/cancel", lvAdmin, s.restoreCancel)
+	h("POST /admin/accounts/{id}/restore-credential", lvAdmin, s.adminRestoreCredential)
+	h("POST /admin/accounts/{id}/restore-test", lvAdmin, s.adminRestoreTest)
 
 	h("GET /admin/audit", lvAdmin, s.adminAudit)
 	h("GET /admin/audit.csv", lvAdmin, s.adminAuditCSV)

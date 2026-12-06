@@ -36,6 +36,9 @@ type Config struct {
 
 	ExportConcurrency int // max ZIP exports running at the same time
 
+	RestoreConcurrency int    // parallel PUTs per restore job
+	RestorePrefix      string // prefix of restored collection names
+
 	FullResyncInterval time.Duration // full reconciliation per collection, 0 disables
 
 	// Archive safety guard: a sync never deletes more than DeleteGuardPercent
@@ -138,6 +141,14 @@ func Load(getenv func(string) string) (*Config, error) {
 	}
 	c.SyncConcurrency = posInt("ARCHIVER_SYNC_CONCURRENCY", 4, 64)
 	c.ExportConcurrency = posInt("ARCHIVER_EXPORT_CONCURRENCY", 2, 64)
+	c.RestoreConcurrency = posInt("ARCHIVER_RESTORE_CONCURRENCY", 2, 16)
+	c.RestorePrefix = "Restored-"
+	if v := get("ARCHIVER_RESTORE_PREFIX"); v != "" {
+		c.RestorePrefix = v
+		if len(v) > 40 || strings.ContainsAny(v, "\r\n\t") {
+			errs = append(errs, errors.New("ARCHIVER_RESTORE_PREFIX: at most 40 characters, no control characters"))
+		}
+	}
 	c.DeleteGuardPercent = posInt("ARCHIVER_DELETE_GUARD_PERCENT", 50, 100)
 	c.DeleteGuardMin = posInt("ARCHIVER_DELETE_GUARD_MIN", 10, 1_000_000)
 	c.DAVMaxResponseBytes = int64(posInt("ARCHIVER_DAV_MAX_RESPONSE_MIB", 50, 4096)) << 20

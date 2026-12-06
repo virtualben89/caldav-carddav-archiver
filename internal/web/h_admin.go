@@ -13,6 +13,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/auth"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/restore"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
 
@@ -295,6 +296,10 @@ type accountPageData struct {
 	Preview          *store.RetentionCounts
 	PreviewDays      int // effective days of the preview
 	PreviewInput     int // submitted value (0 = default)
+
+	RestoreTested bool                // "Test write access" ran
+	RestoreHomes  []restore.HomeCheck // its result per home set
+	RestoreErr    string
 }
 
 func (s *Server) adminAccount(w http.ResponseWriter, r *http.Request, _ *Auth) {

@@ -27,11 +27,14 @@ const (
 	EvKeyRotated     = "key_rotated"
 	EvLoginLockout   = "login_lockout"
 	EvAdminCreated   = "admin_created"
+	EvRestoreDone    = "restore_finished"
+	EvRestoreFailed  = "restore_failed"
 	EvTest           = "test"
 )
 
 // EventKinds are the kinds a channel can subscribe to.
-var EventKinds = []string{EvSyncFailed, EvSyncRecovered, EvGuard, EvAccountRemoved, EvRetention, EvKeyRotated, EvLoginLockout, EvAdminCreated}
+var EventKinds = []string{EvSyncFailed, EvSyncRecovered, EvGuard, EvAccountRemoved, EvRetention, EvKeyRotated, EvLoginLockout, EvAdminCreated,
+	EvRestoreDone, EvRestoreFailed}
 
 // ChannelConfig holds the non-secret settings of a notification channel.
 // Unused fields stay empty for a kind.

@@ -1,0 +1,43 @@
+{{define "content"}}{{$d := .Data}}
+<h1>{{.T "restore.jobs_title"}}</h1>
+<p class="muted">{{.T "restore.jobs_intro"}}</p>
+<form method="get" action="/admin/restore" class="filters" role="search">
+  <div><label for="status">{{.T "restore.status"}}</label>
+    <select id="status" name="status">
+      <option value="">{{.T "restore.all_statuses"}}</option>
+      {{range $d.Statuses}}<option value="{{.}}"{{if eq . $d.Status}} selected{{end}}>{{$.T (printf "restore.st_%s" .)}}</option>{{end}}
+    </select></div>
+  <div><label for="account">{{.T "search.account"}}</label>
+    <select id="account" name="account">
+      <option value="">{{.T "search.all_accounts"}}</option>
+      {{range $d.Accounts}}<option value="{{.ID}}"{{if eq .ID $d.Account}} selected{{end}}>{{.Email}}</option>{{end}}
+    </select></div>
+  <div><button class="btn" type="submit">{{.T "items.apply"}}</button></div>
+</form>
+{{if $d.Jobs}}
+<div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "restore.jobs_title"}}"><table>
+  <thead><tr>
+    <th scope="col">#</th><th scope="col">{{.T "restore.created"}}</th><th scope="col">{{.T "restore.from"}}</th><th scope="col">{{.T "restore.target"}}</th>
+    <th scope="col">{{.T "restore.name"}}</th><th scope="col">{{.T "restore.status"}}</th>
+    <th scope="col" class="num">{{.T "restore.written"}}</th><th scope="col" class="num">{{.T "restore.failed"}}</th>
+  </tr></thead>
+  <tbody>
+  {{range $d.Jobs}}
+    <tr>
+      <td><a href="/admin/restore/{{.ID}}">{{.ID}}</a></td><td>{{$.Time .CreatedAt}}</td><td class="small wrap-any">{{.SourceLabel}}</td>
+      <td class="small">{{or .TargetEmail $.Dash}}</td><td><a href="/admin/restore/{{.ID}}">{{.CollectionName}}</a></td>
+      <td><span class="badge st-{{.Status}}">{{$.T (printf "restore.st_%s" .Status)}}</span></td>
+      <td class="num">{{.Written}} / {{.Total}}</td><td class="num">{{.Failed}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table></div>
+<nav class="pager" aria-label="{{.T "items.pages"}}">
+  {{if $d.PrevURL}}<a href="{{$d.PrevURL}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
+  <span>{{.T "items.page" $d.Page $d.Pages}}</span>
+  {{if $d.NextURL}}<a href="{{$d.NextURL}}" rel="next">{{.T "items.next"}} ›</a>{{end}}
+</nav>
+{{else}}
+<p class="empty">{{.T "restore.no_jobs"}}</p>
+{{end}}
+{{end}}

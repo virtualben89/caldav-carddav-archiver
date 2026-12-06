@@ -32,6 +32,8 @@ The page *Withheld deletions* (`/admin/guards`, linked from the dashboard, the a
 | `key_rotated` | info | `archiver rotate-key` finished |
 | `login_lockout` | warning | a web user was locked after failed logins — at most once per lockout period |
 | `admin_created` | warning | a user was created as or promoted to admin (web or CLI) |
+| `restore_finished` | info (warning if partial) | a restore job finished; written/failed counts ([restore.md](restore.md)) |
+| `restore_failed` | error | a restore job failed (e.g. the collection could not be created) |
 
 Events are written to a queue in the database (so CLI commands such as `rotate-key` notify too) and delivered by `serve` every few seconds: up to 5 attempts with backoff (30 s, 2 min, 8 min, 32 min), at most 200 queued per channel (beyond that new ones are logged as "queue full"). The channel page shows the delivery log (last 100 per channel) and has "Send test notification". Messages are in the instance language set on the notifications page and contain the instance name, account addresses, counts and short error texts — never item contents or secrets — plus a link when `ARCHIVER_BASE_URL` is set.
 
@@ -101,6 +103,9 @@ scrape_configs:
 | `archiver_notifications_total` | counter | `type`, `result` (sent, retry, failed) |
 | `archiver_login_failures_total`, `archiver_exports_total` | counter | – |
 | `archiver_retention_deleted_total` | counter | `kind` (versions, items) |
+| `archiver_restore_jobs_total` | counter | `status` (done, partial, failed, canceled) |
+| `archiver_restore_items_total` | counter | `result` (written, failed) |
+| `archiver_restore_jobs` | gauge | `status` (all jobs in the database) |
 | `archiver_scheduler_active` | gauge | – (queued or running syncs) |
 | `archiver_db_pool_{max,total,acquired,idle}_conns` | gauge | – |
 | `archiver_withheld_deletion_collections`, `archiver_notifications_pending`, `archiver_notification_channels_failing` | gauge | – |

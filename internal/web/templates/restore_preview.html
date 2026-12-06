@@ -1,0 +1,63 @@
+{{define "content"}}{{$d := .Data}}{{$p := $d.Plan}}{{$j := $p.Job}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/restore">{{.T "restore.jobs_title"}}</a> › <span aria-current="page">{{.T "restore.preview_title"}}</span></nav>
+<h1>{{.T "restore.preview_title"}}</h1>
+<p class="muted">{{.T "restore.preview_intro"}}</p>
+
+<section class="card" aria-labelledby="sum-h">
+  <h2 id="sum-h">{{.T "restore.summary"}}</h2>
+  <dl class="facts">
+    <div><dt>{{.T "restore.from"}}</dt><dd>{{$j.SourceLabel}}</dd></div>
+    <div><dt>{{.T "restore.at"}}</dt><dd>{{if $j.PointInTime}}{{.Time $j.PointInTime}}{{else}}{{.T "restore.src_version"}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.target"}}</dt><dd>{{$p.Target.Email}} ({{$p.TargetServer}})</dd></div>
+    <div><dt>{{.T "restore.name"}}</dt><dd>{{$j.CollectionName}}</dd></div>
+    <div><dt>{{.T "restore.items"}}</dt><dd>{{.TN "restore.n_items" (len $p.Items)}}{{range $k, $n := $p.Kinds}} · {{$.T (printf "kind.%s" $k)}} {{$n}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.deleted_items"}}</dt><dd>{{$p.Deleted}}</dd></div>
+    <div><dt>{{.T "restore.size"}}</dt><dd>{{$p.Bytes}} B</dd></div>
+  </dl>
+  <ul class="plain">
+    <li>{{if $j.NewUIDs}}{{.T "restore.uids_all_new"}}{{else}}{{.TN "restore.uids_dup" $p.DupUIDs}}{{end}}</li>
+    {{if eq $j.CollectionKind "calendar"}}<li>{{if $j.StripScheduling}}{{.TN "restore.sched_stripped" $p.Scheduling}}{{else}}{{.TN "restore.sched_kept" $p.Scheduling}}{{end}}</li>{{end}}
+    <li>{{.T "restore.guarantee"}}</li>
+  </ul>
+</section>
+
+{{if $d.BeforeCut}}<p class="notice warn" role="status">{{.T "restore.before_cutoff"}} {{.Time $p.SourceCutoff}}</p>{{end}}
+{{if and (eq $j.CollectionKind "calendar") (not $j.StripScheduling) $p.Scheduling}}<p class="notice warn" role="status">{{.T "restore.keep_sched_warning"}}</p>{{end}}
+
+{{if $d.NoCred}}
+<p class="flash err" role="alert">{{.T "restore.err_no_credential"}} <a href="/admin/accounts/{{$p.Target.ID}}#restore-h">{{.T "restore.set_credential"}}</a></p>
+{{else}}
+<form method="post" action="/admin/restore/start" class="card stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  {{if $d.In.CollectionID}}<input type="hidden" name="collection" value="{{$d.In.CollectionID}}">{{end}}
+  {{range $d.In.ItemIDs}}<input type="hidden" name="item" value="{{.}}">{{end}}
+  {{if $d.In.VersionID}}<input type="hidden" name="version" value="{{$d.In.VersionID}}">{{end}}
+  <input type="hidden" name="at_exact" value="{{$d.AtExact}}">
+  {{if $d.In.IncludeDeleted}}<input type="hidden" name="include_deleted" value="1">{{end}}
+  <input type="hidden" name="target" value="{{$p.Target.ID}}">
+  <input type="hidden" name="name" value="{{$j.CollectionName}}">
+  {{if $j.NewUIDs}}<input type="hidden" name="new_uids" value="1">{{end}}
+  {{if $j.StripScheduling}}<input type="hidden" name="strip" value="1">{{end}}
+  <p>{{.T "restore.confirm" $p.Target.Email}}</p>
+  <div class="btn-group"><button class="btn primary" type="submit">{{.T "restore.start"}}</button></div>
+</form>
+{{end}}
+
+<section aria-labelledby="list-h">
+  <h2 id="list-h">{{.T "restore.items"}}</h2>
+  {{if lt (len $d.Shown) (len $p.Items)}}<p class="muted small">{{.T "restore.list_capped" (len $d.Shown) (len $p.Items)}}</p>{{end}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "restore.items"}}"><table>
+    <thead><tr><th scope="col">{{.T "items.title"}}</th><th scope="col">{{.T "items.kind"}}</th><th scope="col">{{.T "restore.resource"}}</th>
+      <th scope="col" class="num">{{.T "items.size"}}</th><th scope="col">{{.T "restore.notes"}}</th></tr></thead>
+    <tbody>
+    {{range $d.Shown}}
+      <tr{{if .Deleted}} class="deleted"{{end}}>
+        <td><a href="/archive/items/{{.ItemID}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a></td>
+        <td>{{$.T (printf "kind.%s" .Kind)}}</td><td><code class="wrap-any">{{.Name}}</code></td><td class="num">{{.Size}}</td>
+        <td class="small">{{if .Deleted}}<span class="badge st-failed">{{$.T "items.deleted"}}</span> {{end}}{{if .DupUID}}<span class="badge st-partial">{{$.T "restore.dup_uid"}}</span> {{end}}{{if .Scheduling}}<span class="badge">{{$.T "restore.has_sched"}}</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+</section>
+{{end}}

@@ -32,6 +32,8 @@ Die Seite *Zurückgehaltene Löschungen* (`/admin/guards`, verlinkt im Dashboard
 | `key_rotated` | Info | `archiver rotate-key` ist fertig |
 | `login_lockout` | Warnung | ein Web-Benutzer wurde nach Fehlanmeldungen gesperrt — höchstens einmal pro Sperrzeit |
 | `admin_created` | Warnung | ein Benutzer wurde als Admin angelegt oder zum Admin gemacht (Web oder CLI) |
+| `restore_finished` | Info (Warnung bei teilweise) | eine Wiederherstellung ist beendet; Anzahl geschrieben/fehlgeschlagen ([restore.de.md](restore.de.md)) |
+| `restore_failed` | Fehler | eine Wiederherstellung ist fehlgeschlagen (z. B. Sammlung konnte nicht angelegt werden) |
 
 Ereignisse landen in einer Warteschlange in der Datenbank (so melden auch CLI-Befehle wie `rotate-key`) und `serve` stellt sie alle paar Sekunden zu: bis zu 5 Versuche mit Backoff (30 s, 2 min, 8 min, 32 min), höchstens 200 wartende pro Kanal (darüber werden neue als „queue full“ protokolliert). Die Kanalseite zeigt das Zustellprotokoll (letzte 100 pro Kanal) und bietet „Test-Benachrichtigung senden“. Nachrichten erscheinen in der Instanzsprache der Benachrichtigungsseite und enthalten Instanzname, Account-Adressen, Zahlen und kurze Fehlertexte — nie Inhalte von Einträgen oder Geheimnisse — sowie einen Link, wenn `ARCHIVER_BASE_URL` gesetzt ist.
 

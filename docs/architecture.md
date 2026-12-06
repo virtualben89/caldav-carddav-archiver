@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"); M5 adds scheduling polish, safety-guard overrides, notifications, metrics, retention, purge and the audit log UI (see "Implemented in M5"). Restore is still target design.
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"); M5 adds scheduling polish, safety-guard overrides, notifications, metrics, retention, purge and the audit log UI (see "Implemented in M5"); M6 adds restore (see "Implemented in M6" and [restore.md](restore.md)).
 
 ## Decisions
 
@@ -36,7 +36,7 @@ Status: M1 implements the database, credential encryption, DAV client, sync engi
 
 One process runs web, scheduler and a worker pool (bounded parallelism per server). A reverse proxy (e.g. Traefik) terminates TLS; the app speaks HTTP on 8080 and honors forwarded headers only from `ARCHIVER_TRUSTED_PROXIES`.
 
-CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3); `server set-api-key|set-service-account`, `provider list-accounts|import`, `account add --use-service-account` (M4); `account purge` (M5).
+CLI subcommands: `serve`, `healthcheck`, `version` (M0); `migrate`, `server add|list`, `account add|list|enable|disable|test`, `sync`, `rotate-key` (M1); `user create-admin|list|reset-password|reset-2fa|disable|enable` (M2); `export` (M3); `server set-api-key|set-service-account`, `provider list-accounts|import`, `account add --use-service-account` (M4); `account purge` (M5); `restore`, `restore status|cancel` (M6).
 
 ## Data model (core)
 
@@ -291,6 +291,31 @@ Producers call `store.Emit` (or `EmitTx` inside their transaction: admin creatio
 - Audit log: keyset paging on `id`, filter SQL assembled from constant fragments with bind parameters, CSV streamed with `encoding/csv` plus formula escaping.
 - Daily jobs (`internal/jobs`, 3–5 min after start, then every 24 h): retention, audit retention, provider check of servers with an API key.
 
+## Implemented in M6
+
+Packages: `internal/restore` (planner, job runner, worker, iCalendar/vCard transforms), `internal/dav/write.go` (`Writer`), `internal/store/restore.go`, `internal/web/h_restore.go`, `cmd/archiver/restore.go`. Guarantees, scheduling, UIDs, providers and troubleshooting: [restore.md](restore.md).
+
+### Schema (migration `0006_restore.sql`)
+
+| Object | Purpose |
+|---|---|
+| `archive_accounts` | + `restore_mode` (`app_password`/`service_account`, NULL = none) using the M1-reserved `restore_username`, `restore_secret_enc`/`_key_id` (AAD `archive_accounts:<id>:restore_secret`, already part of `rotate-key`); `restore_tested_at`, `restore_test_error`; CHECKs keep mode, username and secret consistent |
+| `restore_jobs` | creator, source (`collection`/`items`/`version` + ids, label), `point_in_time`, `include_deleted`, target account, collection kind/name/segment/href/components, options (`new_uids`, `strip_scheduling`), status `queued`/`running`/`done`/`partial`/`failed`/`canceled`, `cancel_requested`, `create_attempted`, counters, error, timestamps |
+| `restore_job_items` | the resolved plan: item, version, kind, UID, title, deleted flag, resource name (unique per job), `new_uid`, status `pending`/`attempted`/`written`/`skipped`/`failed`, HTTP status, error |
+
+Source references are `ON DELETE SET NULL`; `account purge` deletes the jobs of the purged account and plan rows of its items (they hold titles and UIDs).
+
+### Engine
+
+- **Plan** (`Engine.Plan`): `Source` validates the request (admin viewer); items stream from the export's point-in-time resolver (`Snapshot.Items` / `Snapshot.ItemsByID`, which now also return version id, title and collection kind) — one source of truth, no raw data kept. Resource names reuse `export.SafeName` + the collision-safe allocator. The preview resolves "now" to an instant that the start form carries.
+- **Writer** (`dav.Writer`): created from discovery of the target login's home sets; `CreateCollection` accepts only `^[a-z0-9][a-z0-9-]{0,79}$` below the first home of the kind (405 → `ErrCollectionExists`); `Put` only into collections it created (or adopted by marker), always `If-None-Match: *`, refuses names with `/`, `\`, `..`, control characters; `Adopt` needs the job marker in the description. All M1 hardening (single origin, redirect rules, limits) applies because it uses the same `do`.
+- **Run** (`Engine.RunJob`): per-server slot from `Syncer.ServerSlot` (shared with syncs), then the advisory lock `pg_try_advisory_lock(RestoreLockNamespace, job)` on a dedicated connection; `running` jobs whose lock is free are resumed by the worker (5 s tick + kick on creation, 2 jobs in parallel). Items: mark `attempted` (with new UID) → PUT with retries for network/5xx → `written` / `failed`; UID conflict → one retry with a new UID; 412 without precondition on a resumed `attempted` item → `written`. Shutdown leaves the job `running` for resume. Cancel is checked before the collection is created and before every item.
+- **Transforms** (`restore/content.go`): a line-preserving unfold/refold parser; `RewriteUID` (top-level VEVENT/VTODO/VJOURNAL/VFREEBUSY incl. overrides, VCARD), `StripScheduling` (`SCHEDULE-AGENT=CLIENT`, drop `SCHEDULE-STATUS`/`SCHEDULE-FORCE-SEND`/`METHOD`, quoted parameters respected, VALARM untouched).
+
+### Web, CLI, ops
+
+Admin routes `/admin/restore` (list, filters), `/admin/restore/new` (GET form; checkboxes submit `item=` via a GET form outside the tables), `POST /admin/restore/preview`, `POST /admin/restore/start`, `/admin/restore/{id}` (+ `/progress` htmx fragment polling every 3 s with a plain refresh link, `POST …/cancel`), `POST /admin/accounts/{id}/restore-credential|restore-test`. Restored collections show "restored by job #N" (`CollectionView.RestoredBy`, matched on target account + href). Notifications `restore_finished` (info/warning) and `restore_failed` (error), audit `restore.create|start|cancel|finish`, `account.restore_credential|restore_test`, metrics see restore.md. Config: `ARCHIVER_RESTORE_CONCURRENCY` (default 2), `ARCHIVER_RESTORE_PREFIX` (default `Restored-`).
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer and management API; Mailcow API mocked.
@@ -304,6 +329,8 @@ M3: unit tests for prefix-query building (operator injection), parameterized SQL
 M4: unit tests for Mailcow parsing (2000 mailboxes, error-as-200, `{}`, tolerant flags, HTML responses), error mapping (wrong key, read-only key, IP allow list, 404, network), size limit, redirect rules (other origin, https → http downgrade, key not leaked), TLS (unknown CA, custom CA PEM, skip-verify) and Stalwart paging/errors against a fake JMAP server. Integration tests: migration upgrade from the v0.4.0 schema with existing data, server credentials incl. AAD binding and rotation, wizard state (session binding, expiry, logout); importer (ok/failed/skipped/exists, disable failed, service-account login + sync) against `davtest`; the web wizard with the Mailcow mock (paging, filters, idempotent re-import, removed-accounts check, expiry, foreign session, CSRF, no secrets in any response, log or audit detail) and against the real Stalwart (least-privilege API key, 60 accounts in pages of 25, service account with only `authenticate` + `impersonate`, wizard → sync of each user's calendar); the RBAC matrix covers every new admin route.
 
 M5: unit tests for jitter/backoff, metrics exposition (parsed), notification texts in en/de for every event, Gotify/ntfy/webhook against `httptest` (HMAC verification, cross-origin redirect refused, no secrets or URL queries in errors), SMTP against an in-test server with STARTTLS/implicit TLS/plain (downgrade refused), CSV escaping, metrics token and config. Integration: guard apply/keep/vanished collections, failure → recovered dedup with backoff, retention with point-in-time snapshots inside the window, purge (lock, confirmation, audit without content), upgrade from v0.5.0 data (collection history backfill), dispatcher retries and delivery log without secrets, and HTTP RBAC/CSRF for every new admin route.
+
+M6: unit tests for UID rewriting (recurrence overrides, folded UID lines, VALARM untouched, vCard, LF input), scheduling stripping (quoted parameters with `;`/`:`, refolding at 75 octets, UTF-8 boundaries, idempotence), segment and display-name sanitizing, and the exact writer requests against `davtest` (MKCALENDAR/extended MKCOL bodies, `If-None-Match`, content types, refused segments/names/foreign collections, adopt marker, SOGo-style 409, privileges). Integration (`davtest` + Postgres): point-in-time collection restore with a modified and a deleted item, address book selection with the UID fallback (incl. the SOGo mock path), resume after a simulated crash (adopted collection, 412 accepted, no duplicate PUTs), cancel before/while running, 5xx retries, new UIDs for a single version, read-only target, restore into another account, the web flow (preview, CSRF, job page, filters, secrets never rendered), the RBAC matrix for every new route, and the upgrade from v0.6.0 data. Against Stalwart: calendar at `T` read back and compared with the archived versions, original untouched (members and ETags), attendee receives no invitation, address book, single version, duplicate-UID fallback, other account via service account, missing permissions → failed with nothing created, badge after the next sync.
 
 ## Milestones
 

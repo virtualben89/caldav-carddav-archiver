@@ -262,8 +262,8 @@ func TestMigration0005Upgrade(t *testing.T) {
 	mustExec(t, st, `UPDATE items SET current_version_id=1`)
 	mustExec(t, st, `INSERT INTO settings (key, value) VALUES ('require_2fa_all', 'true')`)
 
-	applied, err := db.Migrate(ctx, pool)
-	if err != nil || !slices.Equal(applied, []string{"0005_ops.sql"}) {
+	applied, err := db.Migrate(ctx, pool) // v0.5.0 -> current
+	if err != nil || !slices.Contains(applied, "0005_ops.sql") {
 		t.Fatalf("migrate: %v %v", applied, err)
 	}
 	if scalar(t, st, `SELECT count(*) FROM collection_deletions WHERE collection_id=1 AND deleted_at='2026-11-01T10:00:00Z' AND restored_at IS NULL`) != 1 ||

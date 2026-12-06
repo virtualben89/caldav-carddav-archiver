@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,11 @@ type AccountView struct {
 	RetentionCutoff *time.Time // earliest reliably reconstructible point (last retention run)
 	Guards          int        // collections with withheld deletions
 	ServerCred      bool       // service_account mode with the server's credential
+
+	RestoreMode      string     // "" = no restore credential
+	RestoreUsername  string     // login (app_password) or impersonated user (service_account)
+	RestoreTestedAt  *time.Time // last "Test write access"
+	RestoreTestError string     // "" = last test passed
 }
 
 const accountViewSQL = `SELECT a.id, a.server_id, s.name, a.email, a.display_name, a.auth_mode, a.username,
@@ -61,6 +67,7 @@ const accountViewSQL = `SELECT a.id, a.server_id, s.name, a.email, a.display_nam
 	a.consecutive_failures, coalesce(a.retention_days, 0), a.retention_cutoff,
 	(SELECT count(*) FROM deletion_guards g JOIN collections c ON c.id = g.collection_id WHERE c.account_id = a.id),
 	a.auth_mode = 'service_account' AND a.secret_enc IS NULL,
+	coalesce(a.restore_mode,''), coalesce(a.restore_username,''), a.restore_tested_at, coalesce(a.restore_test_error,''),
 	(SELECT count(*) FROM collections c WHERE c.account_id = a.id),
 	(SELECT count(*) FROM items i JOIN collections c ON c.id = i.collection_id WHERE c.account_id = a.id),
 	(SELECT count(*) FROM item_versions v JOIN items i ON i.id = v.item_id JOIN collections c ON c.id = i.collection_id
@@ -73,7 +80,8 @@ func scanAccountView(r pgx.Row) (AccountView, error) {
 	var secs int64
 	err := r.Scan(&a.ID, &a.ServerID, &a.ServerName, &a.Email, &a.DisplayName, &a.AuthMode, &a.Username, &a.PrincipalURL,
 		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError,
-		&a.Failures, &a.RetentionDays, &a.RetentionCutoff, &a.Guards, &a.ServerCred, &a.Collections, &a.Items, &a.Versions, &a.Deleted)
+		&a.Failures, &a.RetentionDays, &a.RetentionCutoff, &a.Guards, &a.ServerCred,
+		&a.RestoreMode, &a.RestoreUsername, &a.RestoreTestedAt, &a.RestoreTestError, &a.Collections, &a.Items, &a.Versions, &a.Deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}
@@ -110,18 +118,20 @@ type CollectionView struct {
 	LastSeenAt   time.Time
 	Items        int64
 	Deleted      int64
+	RestoredBy   int64 // restore job that created this collection on the server (0 = none)
 }
 
 const collectionViewSQL = `SELECT c.id, c.account_id, a.email, c.kind, c.href, c.display_name, c.description, c.components,
 	c.deleted_at, c.first_seen_at, c.last_seen_at,
 	(SELECT count(*) FROM items i WHERE i.collection_id = c.id),
-	(SELECT count(*) FROM items i WHERE i.collection_id = c.id AND i.deleted_at IS NOT NULL)
+	(SELECT count(*) FROM items i WHERE i.collection_id = c.id AND i.deleted_at IS NOT NULL),
+	coalesce((SELECT max(j.id) FROM restore_jobs j WHERE j.target_account_id = c.account_id AND j.collection_href = c.href), 0)
 	FROM collections c JOIN archive_accounts a ON a.id = c.account_id WHERE ` + visible
 
 func scanCollectionView(r pgx.Row) (CollectionView, error) {
 	var c CollectionView
 	err := r.Scan(&c.ID, &c.AccountID, &c.AccountEmail, &c.Kind, &c.Href, &c.DisplayName, &c.Description, &c.Components,
-		&c.DeletedAt, &c.FirstSeenAt, &c.LastSeenAt, &c.Items, &c.Deleted)
+		&c.DeletedAt, &c.FirstSeenAt, &c.LastSeenAt, &c.Items, &c.Deleted, &c.RestoredBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -239,6 +249,30 @@ func (s *Store) VisibleItem(ctx context.Context, v Viewer, id int64) (ItemView, 
 		return it, ErrNotFound
 	}
 	return it, err
+}
+
+// VisibleItemCollections returns the ids among ids that v may see (sorted)
+// and their distinct collection ids (by collection id).
+func (s *Store) VisibleItemCollections(ctx context.Context, v Viewer, ids []int64) ([]int64, []int64, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT i.id, i.collection_id FROM items i JOIN collections c ON c.id = i.collection_id
+		JOIN archive_accounts a ON a.id = c.account_id WHERE `+visible+` AND i.id = ANY($3) ORDER BY i.id`, v.Admin, v.UserID, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var out, cols []int64
+	for rows.Next() {
+		var id, col int64
+		if err := rows.Scan(&id, &col); err != nil {
+			return nil, nil, err
+		}
+		out = append(out, id)
+		if !slices.Contains(cols, col) {
+			cols = append(cols, col)
+		}
+	}
+	slices.Sort(cols)
+	return out, cols, rows.Err()
 }
 
 // Version is one archived version with extracted fields. Raw is only

@@ -4,23 +4,24 @@ One-way CalDAV/CardDAV archive. Go single static binary, server-rendered UI (htm
 
 ## Layout
 
-- `cmd/archiver` – entrypoint; `serve` (web, scheduler, notification dispatcher, daily jobs, optional metrics listener), `healthcheck`, `version`, `migrate`, `server`, `account` (incl. `purge`), `sync`, `export`, `rotate-key` (`cli.go`), `user` (`user.go`: first admin + recovery), `provider` + `server set-api-key|set-service-account` (`provider.go`)
+- `cmd/archiver` – entrypoint; `serve` (web, scheduler, notification dispatcher, daily jobs, optional metrics listener), `healthcheck`, `version`, `migrate`, `server`, `account` (incl. `purge`), `sync`, `export`, `rotate-key` (`cli.go`), `restore` (`restore.go`), `user` (`user.go`: first admin + recovery), `provider` + `server set-api-key|set-service-account` (`provider.go`)
 - `internal/provider` – provider management APIs (Mailcow REST, Stalwart JMAP `x:Account`), account listing only; kind helpers `Caps`, `PrincipalURL`, `ServiceLogin`; categorized errors (`KindOf`); `mailcowtest` mock (+ standalone `mailcowmock`, test/screenshot only). Research and setup: `docs/providers.md`
 - `internal/importer` – creates accounts for remote accounts + DAV test (web wizard and CLI); `internal/stalwarttest` – throwaway Stalwart domains/users/API keys for integration tests (cleaned up)
 - `internal/auth` – Argon2id (PHC) passwords, TOTP (RFC 6238), recovery codes, in-memory login throttle
 - `internal/config` – env config (`NAME` / `NAME_FILE`)
 - `internal/db` – pgx pool + embedded migrator (`migrations/NNNN_*.sql`, never edit an applied file, add a new one)
 - `internal/store` – all SQL (servers, accounts, archive, sync runs, audit log, users/sessions/settings in `users.go`); never hard-deletes archive data. Archive reads for the UI live in `browse.go`, `search.go` (FTS + trigram fallback, statement timeout) and `export.go` (read-only snapshot, point-in-time via `item_deletions`) and always take a `Viewer` (RBAC filter in SQL; unassigned = `ErrNotFound`). Deletions go through `MarkItemsDeleted` / `storeOne` so `item_deletions` intervals stay in sync with `items.deleted_at`
-- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>`, `source_servers:<id>:api_key|service_secret`, `users:<id>:totp` and `notification_channels:<id>:secrets` (every new encrypted column must be added to `store.RotateSecrets`)
-- `internal/dav` – read-only CalDAV/CardDAV client (single origin, size/depth limits); `dav/davtest` in-memory fake server for tests
+- `internal/secrets` – AES-256-GCM credential encryption, AAD `archive_accounts:<id>:<column>`, `source_servers:<id>:api_key|service_secret`, `users:<id>:totp`, `notification_channels:<id>:secrets` and `archive_accounts:<id>:restore_secret` (every new encrypted column must be added to `store.RotateSecrets`)
+- `internal/dav` – CalDAV/CardDAV client (single origin, size/depth limits); the only write path is `dav.Writer` (`write.go`: MKCALENDAR/extended MKCOL of a new collection below a discovered home, PUT with `If-None-Match: *` into collections it created; never DELETE/PROPPATCH/unconditional PUT); `dav/davtest` in-memory fake server for tests (incl. writes, `ReadOnly`, `SOGo`, `PutFailures`, `WriteLog`)
 - `internal/extract` – iCalendar/vCard field extraction (tolerant own parser)
 - `internal/export` – streaming ZIP exporter (per-item files, combined .ics/.vcf, `manifest.json`), shared by web and CLI
+- `internal/restore` – restore jobs (admin only): `Plan`/`Create` (point-in-time resolver of the export), `RunJob`/`Worker` (advisory lock per job, per-server slot from the syncer, resumable, cancelable), `TestWrite`, iCal/vCard transforms (`RewriteUID`, `StripScheduling`). Docs: `docs/restore.md`
 - `internal/syncer` – per-account sync (advisory lock, versioning, safety guard); `internal/scheduler` – periodic runs in `serve`
 - `internal/dbtest` – per-test Postgres schema for integration tests; `Seed` for performance checks (`ARCHIVER_TEST_EXPLAIN=1` runs `TestSearchExplain`)
 - `internal/notify` – notification senders (SMTP, Gotify, ntfy, JSON webhook with HMAC) and the dispatcher of the DB queue (`notification_deliveries`); events are queued with `store.Emit`/`EmitTx` (dedup via `notification_conditions`), never with secrets or archive content
 - `internal/metrics` – hand-written Prometheus text exposition (process counters); DB gauges are written at scrape time in `web/h_metrics.go`
 - `internal/jobs` – daily jobs in `serve`: retention, audit retention, provider check for removed accounts
-- Store additions (M5): `ops.go` (NextDue jitter/backoff, guards, settings), `retention.go` (retention, purge; both take the per-account sync advisory lock), `notify.go`, `audit.go`, `metrics.go`
+- Store additions (M5): `ops.go` (NextDue jitter/backoff, guards, settings), `retention.go` (retention, purge; both take the per-account sync advisory lock), `notify.go`, `audit.go`, `metrics.go`; M6: `restore.go` (restore credential, jobs, plan items)
 - `internal/web` – HTTP server, middleware, handlers (`h_*.go`; import wizard in `h_import.go`, state server-side in `import_wizards`, never secrets in forms/URLs), sessions/CSRF/authz (`session.go`: `need(level, handler)`), embedded `templates/` (`layout.html` + `partials.html` + one file per page) and `static/` (content-hashed URLs)
 - `internal/i18n` – catalogs in `locales/en.json`, `locales/de.json`
 

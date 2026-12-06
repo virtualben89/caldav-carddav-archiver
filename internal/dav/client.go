@@ -18,8 +18,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -169,6 +171,16 @@ func (c *Client) Canonical(href string) (string, error) {
 // do performs one request, following up to 5 same-origin redirects with the
 // same method and body. The body is read fully, capped at limit bytes.
 func (c *Client) do(ctx context.Context, method, href, depth string, body []byte, limit int64) (int, http.Header, []byte, error) {
+	var hdr http.Header
+	if depth != "" {
+		hdr = http.Header{"Depth": {depth}}
+	}
+	return c.doH(ctx, method, href, hdr, body, limit)
+}
+
+// doH is do with extra request headers (Content-Type defaults to XML when a
+// body is sent).
+func (c *Client) doH(ctx context.Context, method, href string, hdr http.Header, body []byte, limit int64) (int, http.Header, []byte, error) {
 	u, err := c.resolve(href)
 	if err != nil {
 		return 0, nil, nil, err
@@ -183,8 +195,8 @@ func (c *Client) do(ctx context.Context, method, href, depth string, body []byte
 		if body != nil {
 			req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 		}
-		if depth != "" {
-			req.Header.Set("Depth", depth)
+		for k, v := range hdr {
+			req.Header[k] = v
 		}
 		resp, err := c.hc.Do(req) //nolint:gosec // URL is restricted to the configured origin by resolve
 		if err != nil {
@@ -264,6 +276,32 @@ const propfindETags = `<?xml version="1.0" encoding="utf-8"?>
 // Discover finds all archivable calendars (VEVENT or VTODO) and address
 // books. principalURL overrides the well-known discovery when non-empty.
 func (c *Client) Discover(ctx context.Context, principalURL string) ([]Collection, error) {
+	calHomes, cardHomes, err := c.Homes(ctx, principalURL)
+	if err != nil {
+		return nil, err
+	}
+	var out []Collection
+	seen := map[string]bool{}
+	for _, homes := range [][]string{calHomes, cardHomes} {
+		for _, home := range homes {
+			cols, err := c.listCollections(ctx, home)
+			if err != nil {
+				return nil, err
+			}
+			for _, col := range cols {
+				if !seen[col.Href] {
+					seen[col.Href] = true
+					out = append(out, col)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// Homes returns the canonical calendar and address book home sets of the
+// logged-in user (principalURL overrides the well-known discovery).
+func (c *Client) Homes(ctx context.Context, principalURL string) (cal, card []string, err error) {
 	starts := []string{"/.well-known/caldav", "/.well-known/carddav", c.base.Path}
 	if principalURL != "" {
 		starts = []string{principalURL}
@@ -298,27 +336,11 @@ func (c *Client) Discover(ctx context.Context, principalURL string) ([]Collectio
 	}
 	if len(calHomes)+len(cardHomes) == 0 {
 		if firstErr != nil {
-			return nil, fmt.Errorf("discovery failed: %w", firstErr)
+			return nil, nil, fmt.Errorf("discovery failed: %w", firstErr)
 		}
-		return nil, errors.New("discovery failed: no calendar or address book home found")
+		return nil, nil, errors.New("discovery failed: no calendar or address book home found")
 	}
-	var out []Collection
-	seen := map[string]bool{}
-	for _, homes := range []map[string]bool{calHomes, cardHomes} {
-		for home := range homes {
-			cols, err := c.listCollections(ctx, home)
-			if err != nil {
-				return nil, err
-			}
-			for _, col := range cols {
-				if !seen[col.Href] {
-					seen[col.Href] = true
-					out = append(out, col)
-				}
-			}
-		}
-	}
-	return out, nil
+	return slices.Sorted(maps.Keys(calHomes)), slices.Sorted(maps.Keys(cardHomes)), nil
 }
 
 // findPrincipal returns the current-user-principal and any home sets found at href.
