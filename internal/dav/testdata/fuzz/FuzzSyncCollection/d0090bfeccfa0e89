@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<multistatus xmlns=\"DAV:\"><response><href>%2e </href></response><sync-token>0</sync-token></multistatus>")

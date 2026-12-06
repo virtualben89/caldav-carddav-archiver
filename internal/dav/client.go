@@ -160,12 +160,21 @@ func (c *Client) resolve(ref string) (*url.URL, error) {
 
 // Canonical returns the canonical path form of href (decoded, then
 // re-escaped), so hrefs from different responses compare equal.
+// Escaped dot segments ("%2e") only become "." after decoding, so the form
+// is recomputed until it is stable (found by FuzzSyncCollection).
 func (c *Client) Canonical(href string) (string, error) {
-	u, err := c.resolve(href)
-	if err != nil {
-		return "", err
+	for range 4 {
+		u, err := c.resolve(href)
+		if err != nil {
+			return "", err
+		}
+		p := (&url.URL{Path: u.Path}).EscapedPath()
+		if p == href {
+			break
+		}
+		href = p
 	}
-	return (&url.URL{Path: u.Path}).EscapedPath(), nil
+	return href, nil
 }
 
 // do performs one request, following up to 5 same-origin redirects with the

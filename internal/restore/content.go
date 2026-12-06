@@ -103,6 +103,9 @@ func fold(t, eol string) string {
 		if n == 0 { // invalid UTF-8 without a rune start in reach: cut anyway (else no progress)
 			n = min(limit, len(t))
 		}
+		if n < len(t) && n > 1 && t[n-1] == '\r' { // a bare CR before the break would become CRLF
+			n--
+		}
 		b.WriteString(t[:n] + eol)
 		t, first = t[n:], false
 	}
