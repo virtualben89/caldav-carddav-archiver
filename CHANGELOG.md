@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.6.0...v0.7.0) (2026-12-06)
+
+
+### Features
+
+* restore into new collections with resumable jobs (M6) ([#13](https://github.com/virtualben89/caldav-carddav-archiver/issues/13)) ([9371036](https://github.com/virtualben89/caldav-carddav-archiver/commit/93710367d01f8c47d6367db18821a23b5c648b39))
+
 ## [0.6.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.5.0...v0.6.0) (2026-12-05)
 
 
