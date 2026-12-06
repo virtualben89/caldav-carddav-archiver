@@ -712,9 +712,40 @@ func TestLockoutAndThrottle(t *testing.T) {
 		t.Fatalf("throttle: %d", r.code)
 	}
 
+	// The state lives in the database: a second instance (replica) on the
+	// same database sees the same block, per IP and per user.
+	srv2, err := New(Options{Logger: e.srv.opts.Logger, Store: e.st, Box: e.box, Syncer: stubSyncer{}, InstanceName: "Replica"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts2 := httptest.NewServer(srv2.Handler())
+	defer ts2.Close()
+	login2 := func(user string) int {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, ts2.URL+"/login",
+			strings.NewReader(url.Values{"username": {user}, "password": {"x"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = r.Body.Close()
+		return r.StatusCode
+	}
+	if code := login2("someone-else"); code != 429 {
+		t.Fatalf("replica: IP not blocked: %d", code)
+	}
+	if err := e.st.ThrottleReset(context.Background(), "ip:127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if code := login2("nobody"); code != 429 {
+		t.Fatalf("replica: user not blocked: %d", code)
+	}
+	if code := login2("someone-else"); code != 401 {
+		t.Fatalf("replica: unrelated user blocked: %d", code)
+	}
+
 	// Database lockout after 10 failures (in-memory throttle relaxed to reach it).
-	e.srv.ipLimit, e.srv.userLimit = auth.NewLimiter(), auth.NewLimiter()
-	e.srv.ipLimit.Free, e.srv.userLimit.Free = 1000, 1000
+	e.srv.throttle.Free = 1000
 	for range lockoutFailures {
 		c.do(http.MethodPost, "/login", url.Values{"username": {"hank"}, "password": {"wrong wrong wrong"}}, nil)
 	}

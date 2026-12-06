@@ -38,6 +38,35 @@ func (s *Server) notifyLockout(ctx context.Context, u store.User, ip string) {
 	}
 }
 
+// blocked reports whether any key is throttled. The state is shared by all
+// instances through the database; on a database error it fails closed.
+func (s *Server) blocked(ctx context.Context, keys ...string) bool {
+	now, fails, err := s.st.ThrottleFailures(ctx, keys, s.throttle.Window, auth.MaxTracked)
+	if err != nil {
+		s.opts.Logger.Error("login throttle check failed", "err", err)
+		return true
+	}
+	for _, k := range keys {
+		if s.throttle.Blocked(fails[k], now) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// fail records a failed attempt for every key.
+func (s *Server) fail(ctx context.Context, keys ...string) {
+	if err := s.st.ThrottleFail(context.WithoutCancel(ctx), keys...); err != nil {
+		s.opts.Logger.Error("recording login failure failed", "err", err)
+	}
+}
+
+func (s *Server) resetThrottle(ctx context.Context, key string) {
+	if err := s.st.ThrottleReset(context.WithoutCancel(ctx), key); err != nil {
+		s.opts.Logger.Error("resetting login throttle failed", "err", err)
+	}
+}
+
 // safeNext only allows local absolute paths (no scheme, host or "//").
 // Browsers drop tabs and newlines from URLs and treat "\" like "/", so
 // "/\t/evil" would become "//evil": any control character, space or
@@ -92,14 +121,14 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	pw := r.PostFormValue("password")
 	next := safeNext(r.PostFormValue("next"))
-	userKey := "u:" + strings.ToLower(username)
+	ipKey, userKey := "ip:"+ip, "u:"+strings.ToLower(username)
 	fail := func(status int, key string) {
 		p := s.page(r, "login.title", loginData{Next: next, Username: username})
 		p.Error = key
 		s.render(w, r, status, "login", p)
 	}
 
-	if max(s.ipLimit.Blocked(ip), s.userLimit.Blocked(userKey)) > 0 {
+	if s.blocked(ctx, ipKey, userKey) {
 		s.opts.Logger.Warn("login throttled", "ip", ip)
 		fail(http.StatusTooManyRequests, "login.throttled")
 		return
@@ -145,8 +174,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if reason != "" {
 		metrics.LoginFailures.Inc()
-		s.ipLimit.Fail(ip)
-		s.userLimit.Fail(userKey)
+		s.fail(ctx, ipKey, userKey)
 		tid := ""
 		if u.ID != 0 {
 			tid = itoa(u.ID)
@@ -155,7 +183,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, "login.failed")
 		return
 	}
-	s.userLimit.Reset(userKey)
+	s.resetThrottle(ctx, userKey)
 
 	state := store.SessionActive
 	if u.TOTPEnabled {
@@ -185,14 +213,14 @@ func (s *Server) totpSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 	ctx := r.Context()
 	ip := s.clientIP(r)
 	u := &a.User
-	userKey := "2fa:" + itoa(u.ID)
+	ipKey, userKey := "ip:"+ip, "2fa:"+itoa(u.ID)
 	next := safeNext(r.PostFormValue("next"))
 	fail := func(status int, key string) {
 		p := s.page(r, "totp.title", loginData{Next: next})
 		p.Error = key
 		s.render(w, r, status, "totp", p)
 	}
-	if max(s.ipLimit.Blocked(ip), s.userLimit.Blocked(userKey)) > 0 {
+	if s.blocked(ctx, ipKey, userKey) {
 		fail(http.StatusTooManyRequests, "login.throttled")
 		return
 	}
@@ -229,8 +257,7 @@ func (s *Server) totpSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 	}
 	if !ok {
 		metrics.LoginFailures.Inc()
-		s.ipLimit.Fail(ip)
-		s.userLimit.Fail(userKey)
+		s.fail(ctx, ipKey, userKey)
 		nowLocked := locked
 		if !locked {
 			var err error
@@ -252,7 +279,7 @@ func (s *Server) totpSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 		fail(http.StatusUnauthorized, "totp.failed")
 		return
 	}
-	s.userLimit.Reset(userKey)
+	s.resetThrottle(ctx, userKey)
 	if _, err := s.startSession(w, r, u.ID, store.SessionActive); err != nil {
 		s.serverError(w, r, err)
 		return
@@ -344,7 +371,7 @@ func (s *Server) enrollSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 		return
 	}
 	key := "enroll:" + itoa(u.ID)
-	if s.userLimit.Blocked(key) > 0 {
+	if s.blocked(ctx, key) {
 		s.renderEnroll(w, r, a, http.StatusTooManyRequests, "login.throttled")
 		return
 	}
@@ -355,7 +382,7 @@ func (s *Server) enrollSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 	}
 	step, ok := auth.VerifyTOTP(secret, strings.Join(strings.Fields(r.PostFormValue("code")), ""), s.now(), 0)
 	if !ok {
-		s.userLimit.Fail(key)
+		s.fail(ctx, key)
 		s.renderEnroll(w, r, a, http.StatusUnprocessableEntity, "enroll.failed")
 		return
 	}
@@ -368,7 +395,7 @@ func (s *Server) enrollSubmit(w http.ResponseWriter, r *http.Request, a *Auth) {
 		s.serverError(w, r, err)
 		return
 	}
-	s.userLimit.Reset(key)
+	s.resetThrottle(ctx, key)
 	// New session id once the second factor is established.
 	x, err := s.startSession(w, r, u.ID, store.SessionActive)
 	if err != nil {
@@ -415,7 +442,7 @@ func (s *Server) passwordSubmit(w http.ResponseWriter, r *http.Request, a *Auth)
 		s.render(w, r, status, "password", p)
 	}
 	key := "pw:" + itoa(u.ID)
-	if s.userLimit.Blocked(key) > 0 {
+	if s.blocked(ctx, key) {
 		fail(http.StatusTooManyRequests, "login.throttled")
 		return
 	}
@@ -424,7 +451,7 @@ func (s *Server) passwordSubmit(w http.ResponseWriter, r *http.Request, a *Auth)
 		cur = ""
 	}
 	if ok, _ := auth.VerifyPassword(u.PasswordHash, cur); !ok {
-		s.userLimit.Fail(key)
+		s.fail(ctx, key)
 		fail(http.StatusUnprocessableEntity, "password.wrong_current")
 		return
 	}

@@ -87,8 +87,7 @@ type Server struct {
 	trgm       bool          // pg_trgm index present: substring/typo fallback search
 	exportSem  chan struct{} // bounds parallel exports
 
-	ipLimit   *auth.Limiter
-	userLimit *auth.Limiter
+	throttle auth.Throttle // login failure backoff (state in the database)
 	// onMissing is called for a missing translation key (tests make it fatal).
 	onMissing func(lang, key string)
 	now       func() time.Time // TOTP clock (tests advance it)
@@ -120,7 +119,7 @@ func New(o Options) (*Server, error) {
 	if o.ExportConcurrency <= 0 {
 		o.ExportConcurrency = 2
 	}
-	s := &Server{opts: o, catalog: cat, st: o.Store, ipLimit: auth.NewLimiter(), userLimit: auth.NewLimiter(), now: time.Now,
+	s := &Server{opts: o, catalog: cat, st: o.Store, throttle: auth.DefaultThrottle, now: time.Now,
 		exportSem: make(chan struct{}, o.ExportConcurrency), retestSem: make(chan struct{}, 1)}
 	s.onMissing = func(lang, key string) { o.Logger.Warn("missing translation", "lang", lang, "key", key) }
 
@@ -344,6 +343,9 @@ func (s *Server) cleanupSessions(ctx context.Context) {
 			s.opts.Logger.Warn("session cleanup failed", "err", err)
 		} else if n > 0 {
 			s.opts.Logger.Debug("expired sessions removed", "count", n)
+		}
+		if _, err := s.st.DeleteOldThrottle(ctx, s.throttle.Window); err != nil && ctx.Err() == nil {
+			s.opts.Logger.Warn("login throttle cleanup failed", "err", err)
 		}
 		if _, err := s.st.DeleteExpiredWizards(ctx); err != nil && ctx.Err() == nil {
 			s.opts.Logger.Warn("import wizard cleanup failed", "err", err)
