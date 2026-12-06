@@ -352,7 +352,8 @@ func TestFmtDur(t *testing.T) {
 
 func TestSafeNext(t *testing.T) {
 	for in, want := range map[string]string{"/archive": "/archive", "": "/", "//evil.example": "/", "https://evil": "/",
-		"/\\evil": "/", "/a?b=c": "/a?b=c"} {
+		"/\\evil": "/", "/a?b=c": "/a?b=c", "/\t/evil.example": "/", "/\n/evil": "/", "/ /evil": "/", "/%09/evil": "/%09/evil",
+		"/\x00x": "/", "/search?q=a%20b": "/search?q=a%20b"} {
 		if got := safeNext(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}

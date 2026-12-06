@@ -7,6 +7,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -38,8 +39,15 @@ func (s *Server) notifyLockout(ctx context.Context, u store.User, ip string) {
 }
 
 // safeNext only allows local absolute paths (no scheme, host or "//").
+// Browsers drop tabs and newlines from URLs and treat "\" like "/", so
+// "/\t/evil" would become "//evil": any control character, space or
+// backslash is refused, and the result must parse as a bare path.
 func safeNext(next string) string {
-	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") ||
+		strings.IndexFunc(next, func(r rune) bool { return r <= ' ' || r == '\\' || r == 0x7f }) >= 0 {
+		return "/"
+	}
+	if u, err := url.Parse(next); err != nil || u.Scheme != "" || u.Host != "" {
 		return "/"
 	}
 	return next

@@ -195,6 +195,18 @@ func TestSearch(t *testing.T) {
 	if res.Total != 0 || res.Mode != ModeFTS {
 		t.Fatalf("short term: %+v", res)
 	}
+	// Letters that unaccent folds into tsquery syntax ("ŉ" -> "'n") or
+	// backslashes must not break the prefix query.
+	for _, q := range []string{"ŉ", "renée ŉ", "ŉŉ x"} {
+		if _, err := f.st.Search(context.Background(), f.user, SearchQuery{Text: q, Trgm: true}); err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+	}
+	res, err = f.st.Search(context.Background(), f.user, SearchQuery{Text: "Renée"})
+	must(t, err)
+	if res.Total == 0 {
+		t.Fatal("folded prefix query finds nothing")
+	}
 }
 
 // bulk adds n events "bulk entry <id>" (one version each) to the collection.

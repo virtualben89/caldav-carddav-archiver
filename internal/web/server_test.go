@@ -91,6 +91,14 @@ func TestSecurityHeaders(t *testing.T) {
 			t.Errorf("peer %s: HSTS=%v want %v", peer, got, wantHSTS)
 		}
 	}
+	// An https base URL enables HSTS even behind an untrusted proxy.
+	hs := newTestServer(t, Options{BaseURL: "https://archive.example"})
+	if do(hs, newReq("/", nil)).Header().Get("Strict-Transport-Security") == "" {
+		t.Error("https base URL: HSTS missing")
+	}
+	if h.Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Error("missing CORP")
+	}
 }
 
 func TestLandingLanguage(t *testing.T) {

@@ -164,8 +164,11 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 		snippet = `(SELECT CASE WHEN length(t) > 240 THEN left(t, 240) || ' …' ELSE t END FROM (SELECT ` + snippetDoc + ` AS t) d)`
 	default:
 		var tsq string
-		if p := prefixQuery(text); p != "" {
-			tsq = `to_tsquery('simple', archive_fold(` + arg(p) + `))`
+		if prefixQuery(text) != "" {
+			// Each word is folded, then quoted: unaccent may turn a letter into
+			// tsquery syntax (U+0149 "ŉ" folds to "'n").
+			tsq = `to_tsquery('simple', (SELECT string_agg('''' || replace(replace(archive_fold(t), '\', '\\'), '''', '\''') || '''',
+				' & ' ORDER BY o) FROM unnest(` + arg(strings.Fields(text)) + `::text[]) WITH ORDINALITY u(t, o)) || ':*')`
 		} else {
 			tsq = `websearch_to_tsquery('simple', archive_fold(` + arg(text) + `))`
 		}
