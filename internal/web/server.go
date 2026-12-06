@@ -136,12 +136,14 @@ func New(o Options) (*Server, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.healthz)
-	mux.HandleFunc("GET /readyz", s.readyz)
-	mux.Handle("GET /static/", s.staticHandler(static))
+	for _, rt := range s.routeTable(static) {
+		if rt.lv == lvPublic {
+			mux.HandleFunc(rt.pattern, rt.raw)
+		} else {
+			mux.Handle(rt.pattern, s.need(rt.lv, rt.h))
+		}
+	}
 	if o.Store == nil || o.Box == nil {
-		mux.HandleFunc("GET /{$}", s.landing)
-		mux.HandleFunc("/", s.notFound)
 		s.handler = chain(mux, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
 		return s, nil
 	}
@@ -153,127 +155,146 @@ func New(o Options) (*Server, error) {
 	if !s.trgm {
 		o.Logger.Info("pg_trgm index not available: search uses full-text matching only (no substring/typo fallback)")
 	}
-	s.routes(mux)
-	if o.Metrics {
-		mux.Handle("GET /metrics", s.MetricsHandler())
-	}
 	s.handler = chain(mux, s.csrf, s.loadSession, s.recoverer, s.requestID, s.securityHeaders, s.accessLog)
 	return s, nil
 }
 
-func (s *Server) routes(mux *http.ServeMux) {
-	h := func(pattern string, lv level, fn authedHandler) { mux.Handle(pattern, s.need(lv, fn)) }
+// route is one entry of the registration table. Every route has an access
+// level; lvPublic routes use raw (no session needed), all others go through
+// need(lv, h). The route test enumerates this table.
+type route struct {
+	pattern string
+	lv      level
+	h       authedHandler
+	raw     http.HandlerFunc
+}
 
-	mux.HandleFunc("GET /login", s.loginForm)
-	mux.HandleFunc("POST /login", s.loginSubmit)
-	mux.HandleFunc("POST /logout", s.logout)
-	h("GET /login/2fa", lvPending, s.totpForm)
-	h("POST /login/2fa", lvPending, s.totpSubmit)
-	h("GET /setup/2fa", lvSetup, s.enrollForm)
-	h("POST /setup/2fa", lvSetup, s.enrollSubmit)
-	h("GET /password", lvSetup, s.passwordForm)
-	h("POST /password", lvSetup, s.passwordSubmit)
+// routeTable lists every route of the server. Without store or key only the
+// probes, static files and the landing page exist.
+func (s *Server) routeTable(static fs.FS) []route {
+	base := []route{
+		{"GET /healthz", lvPublic, nil, s.healthz},
+		{"GET /readyz", lvPublic, nil, s.readyz},
+		{"GET /static/", lvPublic, nil, s.staticHandler(static).ServeHTTP},
+	}
+	if s.st == nil || s.opts.Box == nil {
+		return append(base, route{"GET /{$}", lvPublic, nil, s.landing}, route{"/", lvPublic, nil, s.notFound})
+	}
+	if s.opts.Metrics {
+		base = append(base, route{"GET /metrics", lvPublic, nil, s.MetricsHandler().ServeHTTP}) // bearer token
+	}
+	return append(base, []route{
+		{"GET /login", lvPublic, nil, s.loginForm},
+		{"POST /login", lvPublic, nil, s.loginSubmit},
+		{"POST /logout", lvPublic, nil, s.logout},
+		{"GET /login/2fa", lvPending, s.totpForm, nil},
+		{"POST /login/2fa", lvPending, s.totpSubmit, nil},
+		{"GET /setup/2fa", lvSetup, s.enrollForm, nil},
+		{"POST /setup/2fa", lvSetup, s.enrollSubmit, nil},
+		{"GET /password", lvSetup, s.passwordForm, nil},
+		{"POST /password", lvSetup, s.passwordSubmit, nil},
 
-	h("GET /{$}", lvUser, s.dashboard)
-	h("GET /archive", lvUser, s.archiveAccounts)
-	h("GET /archive/accounts/{id}", lvUser, s.archiveAccount)
-	h("GET /archive/collections/{id}", lvUser, s.archiveCollection)
-	h("GET /archive/items/{id}", lvUser, s.archiveItem)
-	h("GET /archive/versions/{id}/download", lvUser, s.downloadVersion)
-	h("GET /search", lvUser, s.search)
-	h("GET /search/collections", lvUser, s.collectionOptions)
-	h("GET /export", lvUser, s.exportForm)
-	h("POST /export", lvUser, s.exportZip)
+		{"GET /{$}", lvUser, s.dashboard, nil},
+		{"GET /archive", lvUser, s.archiveAccounts, nil},
+		{"GET /archive/accounts/{id}", lvUser, s.archiveAccount, nil},
+		{"GET /archive/collections/{id}", lvUser, s.archiveCollection, nil},
+		{"GET /archive/items/{id}", lvUser, s.archiveItem, nil},
+		{"GET /archive/versions/{id}/download", lvUser, s.downloadVersion, nil},
+		{"GET /search", lvUser, s.search, nil},
+		{"GET /search/collections", lvUser, s.collectionOptions, nil},
+		{"GET /export", lvUser, s.exportForm, nil},
+		{"POST /export", lvUser, s.exportZip, nil},
 
-	h("GET /profile", lvUser, s.profile)
-	h("POST /profile/language", lvUser, s.profileLanguage)
-	h("POST /profile/2fa/disable", lvUser, s.profileDisable2FA)
-	h("POST /profile/recovery-codes", lvUser, s.profileRecoveryCodes)
-	h("POST /profile/sessions/revoke", lvUser, s.profileRevokeSession)
+		{"GET /profile", lvUser, s.profile, nil},
+		{"POST /profile/language", lvUser, s.profileLanguage, nil},
+		{"POST /profile/2fa/disable", lvUser, s.profileDisable2FA, nil},
+		{"POST /profile/recovery-codes", lvUser, s.profileRecoveryCodes, nil},
+		{"POST /profile/sessions/revoke", lvUser, s.profileRevokeSession, nil},
 
-	h("GET /admin/servers", lvAdmin, s.adminServers)
-	h("GET /admin/servers/new", lvAdmin, s.adminServerForm)
-	h("POST /admin/servers/new", lvAdmin, s.adminServerSave)
-	h("GET /admin/servers/{id}", lvAdmin, s.adminServerForm)
-	h("POST /admin/servers/{id}", lvAdmin, s.adminServerSave)
-	h("POST /admin/servers/{id}/delete", lvAdmin, s.adminServerDelete)
-	h("POST /admin/servers/{id}/api-key", lvAdmin, s.adminServerAPIKey)
-	h("POST /admin/servers/{id}/service-account", lvAdmin, s.adminServerServiceAccount)
-	h("POST /admin/servers/{id}/test-api", lvAdmin, s.adminServerTestAPI)
-	h("POST /admin/servers/{id}/discover", lvAdmin, s.importCreate)
-	h("POST /admin/servers/{id}/removed", lvAdmin, s.adminServerRemoved)
+		{"GET /admin/servers", lvAdmin, s.adminServers, nil},
+		{"GET /admin/servers/new", lvAdmin, s.adminServerForm, nil},
+		{"POST /admin/servers/new", lvAdmin, s.adminServerSave, nil},
+		{"GET /admin/servers/{id}", lvAdmin, s.adminServerForm, nil},
+		{"POST /admin/servers/{id}", lvAdmin, s.adminServerSave, nil},
+		{"POST /admin/servers/{id}/delete", lvAdmin, s.adminServerDelete, nil},
+		{"POST /admin/servers/{id}/api-key", lvAdmin, s.adminServerAPIKey, nil},
+		{"POST /admin/servers/{id}/service-account", lvAdmin, s.adminServerServiceAccount, nil},
+		{"POST /admin/servers/{id}/test-api", lvAdmin, s.adminServerTestAPI, nil},
+		{"POST /admin/servers/{id}/discover", lvAdmin, s.importCreate, nil},
+		{"POST /admin/servers/{id}/removed", lvAdmin, s.adminServerRemoved, nil},
 
-	h("GET /admin/import", lvAdmin, s.importStart)
-	h("POST /admin/import", lvAdmin, s.importCreate)
-	h("GET /admin/import/{id}/accounts", lvAdmin, s.importAccounts)
-	h("POST /admin/import/{id}/accounts", lvAdmin, s.importAccountsPost)
-	h("GET /admin/import/{id}/auth", lvAdmin, s.importAuth)
-	h("POST /admin/import/{id}/auth", lvAdmin, s.importAuthPost)
-	h("GET /admin/import/{id}/done", lvAdmin, s.importDone)
-	h("POST /admin/import/{id}/sync", lvAdmin, s.importSync)
+		{"GET /admin/import", lvAdmin, s.importStart, nil},
+		{"POST /admin/import", lvAdmin, s.importCreate, nil},
+		{"GET /admin/import/{id}/accounts", lvAdmin, s.importAccounts, nil},
+		{"POST /admin/import/{id}/accounts", lvAdmin, s.importAccountsPost, nil},
+		{"GET /admin/import/{id}/auth", lvAdmin, s.importAuth, nil},
+		{"POST /admin/import/{id}/auth", lvAdmin, s.importAuthPost, nil},
+		{"GET /admin/import/{id}/done", lvAdmin, s.importDone, nil},
+		{"POST /admin/import/{id}/sync", lvAdmin, s.importSync, nil},
 
-	h("GET /admin/accounts", lvAdmin, s.adminAccounts)
-	h("GET /admin/accounts/new", lvAdmin, s.adminAccountNew)
-	h("POST /admin/accounts/new", lvAdmin, s.adminAccountCreate)
-	h("GET /admin/accounts/{id}", lvAdmin, s.adminAccount)
-	h("POST /admin/accounts/{id}", lvAdmin, s.adminAccountUpdate)
-	h("POST /admin/accounts/{id}/secret", lvAdmin, s.adminAccountSecret)
-	h("POST /admin/accounts/{id}/enable", lvAdmin, s.adminAccountEnable)
-	h("POST /admin/accounts/{id}/disable", lvAdmin, s.adminAccountEnable)
-	h("POST /admin/accounts/{id}/test", lvAdmin, s.adminAccountTest)
-	h("POST /admin/accounts/{id}/sync", lvAdmin, s.adminAccountSync)
-	h("GET /admin/accounts/{id}/status", lvAdmin, s.adminAccountStatus)
-	h("POST /admin/accounts/{id}/access", lvAdmin, s.adminAccountAccess)
+		{"GET /admin/accounts", lvAdmin, s.adminAccounts, nil},
+		{"GET /admin/accounts/new", lvAdmin, s.adminAccountNew, nil},
+		{"POST /admin/accounts/new", lvAdmin, s.adminAccountCreate, nil},
+		{"GET /admin/accounts/{id}", lvAdmin, s.adminAccount, nil},
+		{"POST /admin/accounts/{id}", lvAdmin, s.adminAccountUpdate, nil},
+		{"POST /admin/accounts/{id}/secret", lvAdmin, s.adminAccountSecret, nil},
+		{"POST /admin/accounts/{id}/enable", lvAdmin, s.adminAccountEnable, nil},
+		{"POST /admin/accounts/{id}/disable", lvAdmin, s.adminAccountEnable, nil},
+		{"POST /admin/accounts/{id}/test", lvAdmin, s.adminAccountTest, nil},
+		{"POST /admin/accounts/{id}/sync", lvAdmin, s.adminAccountSync, nil},
+		{"GET /admin/accounts/{id}/status", lvAdmin, s.adminAccountStatus, nil},
+		{"POST /admin/accounts/{id}/access", lvAdmin, s.adminAccountAccess, nil},
 
-	h("GET /admin/users", lvAdmin, s.adminUsers)
-	h("GET /admin/users/new", lvAdmin, s.adminUserNew)
-	h("POST /admin/users/new", lvAdmin, s.adminUserCreate)
-	h("GET /admin/users/{id}", lvAdmin, s.adminUser)
-	h("POST /admin/users/{id}", lvAdmin, s.adminUserUpdate)
-	h("POST /admin/users/{id}/password", lvAdmin, s.adminUserPassword)
-	h("POST /admin/users/{id}/disable", lvAdmin, s.adminUserDisable)
-	h("POST /admin/users/{id}/enable", lvAdmin, s.adminUserDisable)
-	h("POST /admin/users/{id}/reset-2fa", lvAdmin, s.adminUserReset2FA)
-	h("POST /admin/users/{id}/delete", lvAdmin, s.adminUserDelete)
-	h("POST /admin/users/{id}/access", lvAdmin, s.adminUserAccess)
+		{"GET /admin/users", lvAdmin, s.adminUsers, nil},
+		{"GET /admin/users/new", lvAdmin, s.adminUserNew, nil},
+		{"POST /admin/users/new", lvAdmin, s.adminUserCreate, nil},
+		{"GET /admin/users/{id}", lvAdmin, s.adminUser, nil},
+		{"POST /admin/users/{id}", lvAdmin, s.adminUserUpdate, nil},
+		{"POST /admin/users/{id}/password", lvAdmin, s.adminUserPassword, nil},
+		{"POST /admin/users/{id}/disable", lvAdmin, s.adminUserDisable, nil},
+		{"POST /admin/users/{id}/enable", lvAdmin, s.adminUserDisable, nil},
+		{"POST /admin/users/{id}/reset-2fa", lvAdmin, s.adminUserReset2FA, nil},
+		{"POST /admin/users/{id}/delete", lvAdmin, s.adminUserDelete, nil},
+		{"POST /admin/users/{id}/access", lvAdmin, s.adminUserAccess, nil},
 
-	h("GET /admin/settings", lvAdmin, s.adminSettings)
-	h("POST /admin/settings", lvAdmin, s.adminSettingsSave)
+		{"GET /admin/settings", lvAdmin, s.adminSettings, nil},
+		{"POST /admin/settings", lvAdmin, s.adminSettingsSave, nil},
 
-	h("POST /admin/accounts/retest", lvAdmin, s.adminAccountsRetest)
-	h("POST /admin/accounts/{id}/auth", lvAdmin, s.adminAccountAuth)
-	h("POST /admin/accounts/{id}/retention", lvAdmin, s.adminAccountRetention)
-	h("POST /admin/accounts/{id}/retention/run", lvAdmin, s.adminAccountRetentionRun)
-	h("POST /admin/accounts/{id}/purge", lvAdmin, s.adminAccountPurge)
-	h("POST /admin/import/{id}/retest", lvAdmin, s.importRetest)
+		{"POST /admin/accounts/retest", lvAdmin, s.adminAccountsRetest, nil},
+		{"POST /admin/accounts/{id}/auth", lvAdmin, s.adminAccountAuth, nil},
+		{"POST /admin/accounts/{id}/retention", lvAdmin, s.adminAccountRetention, nil},
+		{"POST /admin/accounts/{id}/retention/run", lvAdmin, s.adminAccountRetentionRun, nil},
+		{"POST /admin/accounts/{id}/purge", lvAdmin, s.adminAccountPurge, nil},
+		{"POST /admin/import/{id}/retest", lvAdmin, s.importRetest, nil},
 
-	h("GET /admin/guards", lvAdmin, s.adminGuards)
-	h("POST /admin/guards/{id}/apply", lvAdmin, s.adminGuardAction)
-	h("POST /admin/guards/{id}/keep", lvAdmin, s.adminGuardAction)
+		{"GET /admin/guards", lvAdmin, s.adminGuards, nil},
+		{"POST /admin/guards/{id}/apply", lvAdmin, s.adminGuardAction, nil},
+		{"POST /admin/guards/{id}/keep", lvAdmin, s.adminGuardAction, nil},
 
-	h("GET /admin/notifications", lvAdmin, s.adminNotifications)
-	h("POST /admin/notifications/settings", lvAdmin, s.adminNotificationSettings)
-	h("GET /admin/notifications/new", lvAdmin, s.adminChannelNew)
-	h("POST /admin/notifications/new", lvAdmin, s.adminChannelSave)
-	h("GET /admin/notifications/{id}", lvAdmin, s.adminChannel)
-	h("POST /admin/notifications/{id}", lvAdmin, s.adminChannelSave)
-	h("POST /admin/notifications/{id}/delete", lvAdmin, s.adminChannelDelete)
-	h("POST /admin/notifications/{id}/test", lvAdmin, s.adminChannelTest)
+		{"GET /admin/notifications", lvAdmin, s.adminNotifications, nil},
+		{"POST /admin/notifications/settings", lvAdmin, s.adminNotificationSettings, nil},
+		{"GET /admin/notifications/new", lvAdmin, s.adminChannelNew, nil},
+		{"POST /admin/notifications/new", lvAdmin, s.adminChannelSave, nil},
+		{"GET /admin/notifications/{id}", lvAdmin, s.adminChannel, nil},
+		{"POST /admin/notifications/{id}", lvAdmin, s.adminChannelSave, nil},
+		{"POST /admin/notifications/{id}/delete", lvAdmin, s.adminChannelDelete, nil},
+		{"POST /admin/notifications/{id}/test", lvAdmin, s.adminChannelTest, nil},
 
-	h("GET /admin/restore", lvAdmin, s.restoreJobs)
-	h("GET /admin/restore/new", lvAdmin, s.restoreForm)
-	h("POST /admin/restore/preview", lvAdmin, s.restorePreview)
-	h("POST /admin/restore/start", lvAdmin, s.restoreStart)
-	h("GET /admin/restore/{id}", lvAdmin, s.restoreJob)
-	h("GET /admin/restore/{id}/progress", lvAdmin, s.restoreProgress)
-	h("POST /admin/restore/{id}/cancel", lvAdmin, s.restoreCancel)
-	h("POST /admin/accounts/{id}/restore-credential", lvAdmin, s.adminRestoreCredential)
-	h("POST /admin/accounts/{id}/restore-test", lvAdmin, s.adminRestoreTest)
+		{"GET /admin/restore", lvAdmin, s.restoreJobs, nil},
+		{"GET /admin/restore/new", lvAdmin, s.restoreForm, nil},
+		{"POST /admin/restore/preview", lvAdmin, s.restorePreview, nil},
+		{"POST /admin/restore/start", lvAdmin, s.restoreStart, nil},
+		{"GET /admin/restore/{id}", lvAdmin, s.restoreJob, nil},
+		{"GET /admin/restore/{id}/progress", lvAdmin, s.restoreProgress, nil},
+		{"POST /admin/restore/{id}/cancel", lvAdmin, s.restoreCancel, nil},
+		{"POST /admin/accounts/{id}/restore-credential", lvAdmin, s.adminRestoreCredential, nil},
+		{"POST /admin/accounts/{id}/restore-test", lvAdmin, s.adminRestoreTest, nil},
 
-	h("GET /admin/audit", lvAdmin, s.adminAudit)
-	h("GET /admin/audit.csv", lvAdmin, s.adminAuditCSV)
+		{"GET /admin/audit", lvAdmin, s.adminAudit, nil},
+		{"GET /admin/audit.csv", lvAdmin, s.adminAuditCSV, nil},
 
-	mux.HandleFunc("/", s.notFound)
+		{"/", lvPublic, nil, s.notFound},
+	}...)
 }
 
 // Handler returns the root handler (useful for tests).
