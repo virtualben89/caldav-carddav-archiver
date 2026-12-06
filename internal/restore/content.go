@@ -17,23 +17,35 @@ type line struct {
 
 // splitLines unfolds iCalendar/vCard content lines (RFC 5545 §3.1) but keeps
 // the original text, so unchanged lines are written back byte for byte.
+// raw is a substring of s (continuations extend it); text is built once per
+// logical line, so many continuation lines stay linear.
 func splitLines(s string) []line {
 	var out []line
-	for len(s) > 0 {
-		i := strings.IndexByte(s, '\n')
-		phys := s
-		if i >= 0 {
-			phys = s[:i+1]
+	var text strings.Builder
+	start, end := 0, 0 // raw span of the current logical line
+	flush := func() {
+		if end > start {
+			out = append(out, line{raw: s[start:end], text: text.String()})
 		}
-		s = s[len(phys):]
-		content := strings.TrimRight(phys, "\r\n")
-		if len(out) > 0 && (strings.HasPrefix(phys, " ") || strings.HasPrefix(phys, "\t")) {
-			out[len(out)-1].raw += phys
-			out[len(out)-1].text += content[1:]
-			continue
-		}
-		out = append(out, line{raw: phys, text: content})
+		text.Reset()
+		start = end
 	}
+	for end < len(s) {
+		i := strings.IndexByte(s[end:], '\n')
+		phys := s[end:]
+		if i >= 0 {
+			phys = s[end : end+i+1]
+		}
+		content := strings.TrimRight(phys, "\r\n")
+		if end > start && (strings.HasPrefix(phys, " ") || strings.HasPrefix(phys, "\t")) {
+			text.WriteString(content[1:])
+		} else {
+			flush()
+			text.WriteString(content)
+		}
+		end += len(phys)
+	}
+	flush()
 	return out
 }
 
@@ -87,6 +99,9 @@ func fold(t, eol string) string {
 		n := min(limit, len(t))
 		for n < len(t) && n > 0 && !utf8.RuneStart(t[n]) {
 			n--
+		}
+		if n == 0 { // invalid UTF-8 without a rune start in reach: cut anyway (else no progress)
+			n = min(limit, len(t))
 		}
 		b.WriteString(t[:n] + eol)
 		t, first = t[n:], false

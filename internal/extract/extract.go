@@ -175,17 +175,24 @@ func mailto(v string) string {
 }
 
 // unfold splits content lines and joins folded continuation lines.
+// A builder per logical line keeps it linear: appending with += was
+// quadratic for objects made of many continuation lines.
 func unfold(data string) []string {
 	var lines []string
-	for _, l := range strings.Split(data, "\n") {
+	var cur strings.Builder
+	for i, l := range strings.Split(data, "\n") {
 		l = strings.TrimSuffix(l, "\r")
-		if len(l) > 0 && (l[0] == ' ' || l[0] == '\t') && len(lines) > 0 {
-			lines[len(lines)-1] += l[1:]
+		if i > 0 && len(l) > 0 && (l[0] == ' ' || l[0] == '\t') {
+			cur.WriteString(l[1:])
 			continue
 		}
-		lines = append(lines, l)
+		if i > 0 {
+			lines = append(lines, cur.String())
+			cur.Reset()
+		}
+		cur.WriteString(l)
 	}
-	return lines
+	return append(lines, cur.String())
 }
 
 // parseLine parses "NAME;P1=V1;P2="x:y":value". Group prefixes ("item1.EMAIL")
