@@ -271,13 +271,15 @@ func validatePEM(b []byte) (string, error) {
 // --- account ---
 
 func cmdAccount(ctx context.Context, args []string) error {
-	name, args, err := sub(args, "add, list, enable, disable, test, purge")
+	name, args, err := sub(args, "add, list, enable, disable, test, purge, restore-credential")
 	if err != nil {
 		return err
 	}
 	switch name {
 	case "add":
 		return accountAdd(ctx, args)
+	case "restore-credential":
+		return accountRestoreCredential(ctx, args)
 	case "purge":
 		return accountPurge(ctx, args)
 	case "list":

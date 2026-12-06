@@ -66,7 +66,15 @@ Per account, on the admin account page ("Restore credential (write access)"), se
 - **App password:** own login + secret (encrypted with AES-256-GCM, AAD `archive_accounts:<id>:restore_secret`, included in `rotate-key`, write-only in the UI, never logged or audited).
 - **Service account:** the server's service account impersonating a user (Stalwart `user%svc`); only for servers with a stored service account.
 
-"Test write access" discovers the home sets and reads `DAV:current-user-privilege-set` (RFC 3744) without creating anything; it reports per home whether `bind`/`write`/`all` is granted. **Stalwart reports `all` even for a login without the `davCalMkCol`/`davCalPut` permissions**, so a passed test is not a guarantee there; the restore then fails cleanly (`MKCALENDAR` 403, nothing created).
+"Test write access" discovers the home sets and reads `DAV:current-user-privilege-set` (RFC 3744) without creating anything; it reports per home whether `bind`/`write`/`all` is granted. The result is labeled **"server reports write permission (not guaranteed)"**: it is what the server claims, not a probe. **Stalwart reports `all` even for a login without the `davCalMkCol`/`davCalPut` permissions**, so a passed test is not a guarantee there; the restore then fails cleanly (`MKCALENDAR` 403, nothing created). A real probe would have to create a collection and could not remove it again (the restore never sends `DELETE`), so there is none.
+
+CLI (secrets only via no-echo prompt, stdin or `--secret-file`, never as a flag; every action is audited with actor `cli`):
+
+```sh
+archiver account restore-credential set --id 7 [--mode app_password|service_account] [--username U] [--secret-file F]
+archiver account restore-credential test --id 7
+archiver account restore-credential clear --id 7
+```
 
 **Target account.** By default the source account; any other archived account can be chosen (its restore credential is used), e.g. to restore a departed user's calendar into a colleague's account.
 

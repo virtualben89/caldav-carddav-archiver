@@ -37,6 +37,8 @@ commands:
                               list a Mailcow/Stalwart server's accounts and import them
   account add|list|enable|disable|test|purge
                               manage archived accounts (purge: delete an account's archive)
+  account restore-credential set|test|clear --id N
+                              manage an account's restore (write) credential
   sync --account ID | --all   sync now and print a summary
   export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-
                               write an account or collection as ZIP
