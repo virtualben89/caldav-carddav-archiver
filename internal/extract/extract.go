@@ -14,9 +14,15 @@ import (
 
 // Limits protecting against hostile input. The caller already caps the size.
 const (
-	maxDepth  = 16
-	maxValues = 1000 // per multi-valued field
+	maxDepth   = 16
+	maxValues  = 1000 // per multi-valued field
+	maxOccur   = 1000 // expanded occurrences per object
+	maxZones   = 50   // VTIMEZONE definitions per object
+	horizonYrs = 10   // expansion stops this many years after max(DTSTART, now)
 )
+
+// nowFunc is the clock for the expansion horizon (tests fix it).
+var nowFunc = time.Now
 
 // Fields holds the extracted data. Empty strings mean "absent".
 type Fields struct {
@@ -37,6 +43,17 @@ type Fields struct {
 	Phones      []string
 	Org         string
 	Categories  []string
+	// Occur lists the occurrences of an event or task (UTC, sorted by start)
+	// for the date filter; see occurrences.
+	Occur []Span
+}
+
+// Span is one occurrence [Start, End] in UTC, both inclusive. Open marks a
+// series that continues beyond its expanded occurrences: it covers
+// everything from Start until End, or forever if End is zero.
+type Span struct {
+	Start, End time.Time
+	Open       bool
 }
 
 type property struct {
@@ -45,32 +62,43 @@ type property struct {
 	value  string
 }
 
+// component is one BEGIN/END block with its properties and sub-components.
+type component struct {
+	name     string
+	props    []property
+	children []*component
+}
+
 // Parse extracts fields from a calendar object resource or a vCard.
 func Parse(raw []byte) Fields {
-	props, root, ok := mainComponent(string(raw))
 	f := Fields{Kind: "other"}
-	if !ok {
+	root := parseTree(string(raw))
+	if root == nil {
 		return f
 	}
-	switch root {
-	case "VEVENT":
-		f.Kind = "event"
-		calendarFields(&f, props)
-	case "VTODO":
-		f.Kind = "todo"
-		calendarFields(&f, props)
-	case "VCARD":
+	if root.name == "VCARD" {
 		f.Kind = "contact"
-		cardFields(&f, props)
+		cardFields(&f, root.props)
+		return f
 	}
+	master, overrides := mainOf(root)
+	if master == nil {
+		return f
+	}
+	f.Kind = "event"
+	if master.name == "VTODO" {
+		f.Kind = "todo"
+	}
+	calendarFields(&f, root, master, overrides)
 	return f
 }
 
-// mainComponent returns the properties of the first VEVENT/VTODO inside a
-// VCALENDAR (VTIMEZONE and nested VALARMs are skipped), or of the VCARD.
-func mainComponent(data string) (props []property, name string, ok bool) {
-	var stack []string
-	capturing := -1 // stack depth of the captured component
+// parseTree returns the first top-level VCALENDAR or VCARD as a tree.
+// Nesting deeper than maxDepth makes the object unreadable (nil);
+// unterminated components keep what was read.
+func parseTree(data string) *component {
+	var stack, tops []*component
+lines:
 	for _, line := range unfold(data) {
 		p, valid := parseLine(line)
 		if !valid {
@@ -78,35 +106,70 @@ func mainComponent(data string) (props []property, name string, ok bool) {
 		}
 		switch p.name {
 		case "BEGIN":
-			comp := strings.ToUpper(p.value)
-			stack = append(stack, comp)
-			if len(stack) > maxDepth {
-				return nil, "", false
+			c := &component{name: strings.ToUpper(strings.TrimSpace(p.value))}
+			if len(stack) >= maxDepth {
+				return nil
 			}
-			if capturing < 0 && name == "" && (comp == "VCARD" && len(stack) == 1 ||
-				(comp == "VEVENT" || comp == "VTODO") && len(stack) == 2 && stack[0] == "VCALENDAR") {
-				capturing, name = len(stack), comp
+			if len(stack) == 0 {
+				tops = append(tops, c)
+			} else {
+				parent := stack[len(stack)-1]
+				parent.children = append(parent.children, c)
 			}
+			stack = append(stack, c)
 			continue
 		case "END":
 			if len(stack) == 0 {
-				return props, name, name != ""
-			}
-			if len(stack) == capturing {
-				return props, name, true
+				break lines
 			}
 			stack = stack[:len(stack)-1]
 			continue
 		}
-		if capturing > 0 && len(stack) == capturing {
-			props = append(props, p)
+		if len(stack) > 0 {
+			cur := stack[len(stack)-1]
+			cur.props = append(cur.props, p)
 		}
 	}
-	// Unterminated: keep what we have.
-	return props, name, name != ""
+	for _, t := range tops {
+		if t.name == "VCALENDAR" || t.name == "VCARD" {
+			return t
+		}
+	}
+	return nil
 }
 
-func calendarFields(f *Fields, props []property) {
+// mainOf returns the master VEVENT/VTODO of a calendar object (the first one
+// without RECURRENCE-ID, else the first) and its recurrence overrides.
+func mainOf(cal *component) (*component, []*component) {
+	var all []*component
+	for _, c := range cal.children {
+		if c.name == "VEVENT" || c.name == "VTODO" {
+			all = append(all, c)
+		}
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	master := all[0]
+	for _, c := range all {
+		if first(c.props, "RECURRENCE-ID") == "" {
+			master = c
+			break
+		}
+	}
+	uid := first(master.props, "UID")
+	var overrides []*component
+	for _, c := range all {
+		if c != master && c.name == master.name && first(c.props, "RECURRENCE-ID") != "" && first(c.props, "UID") == uid &&
+			len(overrides) < maxValues {
+			overrides = append(overrides, c)
+		}
+	}
+	return master, overrides
+}
+
+func calendarFields(f *Fields, cal, master *component, overrides []*component) {
+	props := master.props
 	f.UID = first(props, "UID")
 	f.Summary = text(first(props, "SUMMARY"))
 	f.Description = text(first(props, "DESCRIPTION"))
@@ -116,12 +179,6 @@ func calendarFields(f *Fields, props []property) {
 	f.Organizer = mailto(first(props, "ORGANIZER"))
 	for _, p := range props {
 		switch p.name {
-		case "DTSTART":
-			f.Start = parseTime(p)
-		case "DTEND":
-			f.End = parseTime(p)
-		case "DUE":
-			f.Due = parseTime(p)
 		case "ATTENDEE":
 			f.Attendees = appendCapped(f.Attendees, mailto(p.value))
 		case "CATEGORIES":
@@ -130,6 +187,41 @@ func calendarFields(f *Fields, props []property) {
 			}
 		}
 	}
+	cx := &calCtx{vtz: map[string]*vtimezone{}}
+	for _, c := range cal.children {
+		if c.name == "VTIMEZONE" && len(cx.vtz) < maxZones {
+			if id := strings.TrimSpace(first(c.props, "TZID")); id != "" {
+				cx.vtz[id] = newVTimezone(c)
+			}
+		}
+	}
+	start, okStart := cx.value(master, "DTSTART")
+	if okStart {
+		t := start.utc()
+		f.Start = &t
+	}
+	if v, ok := cx.value(master, "DUE"); ok {
+		t := v.utc()
+		f.Due = &t
+	}
+	if v, ok := cx.value(master, "DTEND"); ok {
+		t := v.utc()
+		f.End = &t
+	} else if d, ok := parseDuration(first(props, "DURATION")); ok && okStart {
+		t := start.utc().Add(d)
+		f.End = &t
+	}
+	f.Occur = cx.occurrences(f, master, overrides)
+}
+
+// first returns the value of the first property name.
+func first(props []property, name string) string {
+	for _, p := range props {
+		if p.name == name {
+			return p.value
+		}
+	}
+	return ""
 }
 
 func cardFields(f *Fields, props []property) {
@@ -149,15 +241,6 @@ func cardFields(f *Fields, props []property) {
 			}
 		}
 	}
-}
-
-func first(props []property, name string) string {
-	for _, p := range props {
-		if p.name == name {
-			return p.value
-		}
-	}
-	return ""
 }
 
 func appendCapped(s []string, v string) []string {
@@ -281,33 +364,4 @@ func splitList(v string, sep byte) []string {
 		}
 	}
 	return out
-}
-
-// parseTime handles DATE, UTC DATE-TIME, DATE-TIME with TZID, and floating
-// DATE-TIME (interpreted as UTC). Unknown TZIDs (e.g. Windows names) also
-// fall back to UTC.
-// shortcut: custom VTIMEZONE definitions are not evaluated; upgrade if search by time needs exact offsets for non-IANA zones.
-func parseTime(p property) *time.Time {
-	v := strings.TrimSpace(p.value)
-	var t time.Time
-	var err error
-	switch {
-	case len(v) == 8:
-		t, err = time.Parse("20060102", v)
-	case strings.HasSuffix(v, "Z"):
-		t, err = time.Parse("20060102T150405Z", v)
-	default:
-		loc := time.UTC
-		if tz := p.params["TZID"]; tz != "" {
-			if l, lerr := time.LoadLocation(strings.TrimPrefix(tz, "/")); lerr == nil {
-				loc = l
-			}
-		}
-		t, err = time.ParseInLocation("20060102T150405", v, loc)
-	}
-	if err != nil {
-		return nil
-	}
-	t = t.UTC()
-	return &t
 }

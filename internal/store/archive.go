@@ -204,15 +204,16 @@ func storeOne(ctx context.Context, tx pgx.Tx, collectionID int64, o Fetched) (Ou
 	}
 	if write {
 		var versionID int64
+		occStart, occEnd := OccurArgs(f.Occur)
 		err := tx.QueryRow(ctx, `INSERT INTO item_versions (item_id, version_no, etag, sha256, raw,
 			summary, description, location, dtstart, dtend, due, status, rrule, organizer, attendees,
-			fn, emails, phones, org, categories)
+			fn, emails, phones, org, categories, occ)
 			VALUES ($1,$2,$3,$4,$5, NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),$9,$10,$11,NULLIF($12,''),NULLIF($13,''),
-			NULLIF($14,''),$15, NULLIF($16,''),$17,$18,NULLIF($19,''),$20)
+			NULLIF($14,''),$15, NULLIF($16,''),$17,$18,NULLIF($19,''),$20, `+occSQL("$21", "$22")+`)
 			RETURNING id`,
 			itemID, versionNo+1, o.ETag, sum[:], string(o.Data),
 			f.Summary, f.Description, f.Location, f.Start, f.End, f.Due, f.Status, f.RRule, f.Organizer, nonNil(f.Attendees),
-			f.FN, nonNil(f.Emails), nonNil(f.Phones), f.Org, nonNil(f.Categories)).Scan(&versionID)
+			f.FN, nonNil(f.Emails), nonNil(f.Phones), f.Org, nonNil(f.Categories), occStart, occEnd).Scan(&versionID)
 		if err != nil {
 			return 0, err
 		}
@@ -226,6 +227,29 @@ func storeOne(ctx context.Context, tx pgx.Tx, collectionID int64, o Fetched) (Ou
 		_, err = tx.Exec(ctx, `UPDATE item_versions SET etag=$2 FROM items WHERE items.id=$1 AND item_versions.id=items.current_version_id AND item_versions.etag<>$2`, itemID, o.ETag)
 	}
 	return outcome, err
+}
+
+// OccurArgs turns occurrence spans into the two arrays occSQL expects (a
+// nil end = open upper bound).
+func OccurArgs(spans []extract.Span) ([]time.Time, []*time.Time) {
+	starts := make([]time.Time, 0, len(spans))
+	ends := make([]*time.Time, 0, len(spans))
+	for _, s := range spans {
+		starts = append(starts, s.Start)
+		if s.Open && s.End.IsZero() {
+			ends = append(ends, nil)
+		} else {
+			e := s.End
+			ends = append(ends, &e)
+		}
+	}
+	return starts, ends
+}
+
+// occSQL builds the occurrence multirange from the start/end array
+// parameters (NULL when there are none).
+func occSQL(starts, ends string) string {
+	return `(SELECT range_agg(tstzrange(s, e, '[]')) FROM unnest(` + starts + `::timestamptz[], ` + ends + `::timestamptz[]) u(s, e))`
 }
 
 func nonNil(s []string) []string {

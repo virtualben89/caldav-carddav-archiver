@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -206,6 +207,53 @@ func TestSearch(t *testing.T) {
 	must(t, err)
 	if res.Total == 0 {
 		t.Fatal("folded prefix query finds nothing")
+	}
+}
+
+// TestSearchRecurringDateFilter: a series matches a date range if any
+// occurrence falls into it; EXDATE, overrides and the Outlook time zone count.
+func TestSearchRecurringDateFilter(t *testing.T) {
+	f := newSearchFixture(t)
+	ctx := context.Background()
+	series := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTIMEZONE\r\nTZID:W. Europe Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T030000\r\n" +
+		"TZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\n" +
+		"DTSTART:16010101T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=3\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n" +
+		"BEGIN:VEVENT\r\nUID:rec\r\nSUMMARY:Weekly standup\r\nDTSTART;TZID=W. Europe Standard Time:20260105T093000\r\n" +
+		"DTEND;TZID=W. Europe Standard Time:20260105T094500\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\n" +
+		"EXDATE;TZID=W. Europe Standard Time:20260706T093000\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:rec\r\nSUMMARY:Weekly standup (moved)\r\nRECURRENCE-ID;TZID=W. Europe Standard Time:20260713T093000\r\n" +
+		"DTSTART;TZID=W. Europe Standard Time:20260714T150000\r\nDTEND;TZID=W. Europe Standard Time:20260714T151500\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	_, err := f.st.StoreBatch(ctx, f.calA, []Fetched{{Href: "/a/cal/rec.ics", ETag: "r", Data: []byte(series)}})
+	must(t, err)
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	day := func(s string) *time.Time { d, _ := time.ParseInLocation(time.DateOnly, s, berlin); return &d }
+	match := func(from, to string) bool { // [from, to] as whole days, like the search form
+		end := day(to).AddDate(0, 0, 1)
+		return slices.Contains(titles(t, f, f.user, SearchQuery{Text: "standup", From: day(from), To: &end}), "Weekly standup")
+	}
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"2026-06-15", "2026-06-15", true},  // a Monday months after DTSTART
+		{"2026-06-16", "2026-06-20", false}, // Tue-Sat: no occurrence
+		{"2026-07-06", "2026-07-06", false}, // EXDATE
+		{"2026-07-13", "2026-07-13", false}, // moved away by the override ...
+		{"2026-07-14", "2026-07-14", true},  // ... to Tuesday
+		{"2025-12-01", "2025-12-31", false}, // before DTSTART
+		{"2031-03-03", "2031-03-03", true},  // far future Monday (open-ended series)
+	} {
+		if got := match(c.from, c.to); got != c.want {
+			t.Errorf("%s..%s: %v, want %v", c.from, c.to, got, c.want)
+		}
+	}
+	// DST: 09:30 Berlin is 07:30Z in summer; a range in UTC terms checks the conversion.
+	inst := func(s string) *time.Time { x, _ := time.Parse(time.RFC3339, s); return &x }
+	if hits := titles(t, f, f.user, SearchQuery{Text: "standup", From: inst("2026-06-15T07:20:00Z"), To: inst("2026-06-15T07:40:00Z")}); len(hits) != 1 {
+		t.Fatalf("summer occurrence in UTC: %v", hits)
+	}
+	if hits := titles(t, f, f.user, SearchQuery{Text: "standup", From: inst("2026-06-15T08:20:00Z"), To: inst("2026-06-15T08:40:00Z")}); len(hits) != 0 {
+		t.Fatalf("summer occurrence at the winter offset: %v", hits)
 	}
 }
 

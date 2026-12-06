@@ -4,6 +4,7 @@ package extract
 
 import (
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -20,6 +21,10 @@ var fuzzSeeds = []string{
 	"BEGIN:VEVENT\r\nEND:VCALENDAR\r\n",
 	"BEGIN:X\r\nBEGIN:X\r\nBEGIN:X\r\n",
 	":::\r\n;;;\r\n",
+	"BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\nBEGIN:STANDARD\r\nDTSTART:00010101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\n" +
+		"RRULE:FREQ=YEARLY;COUNT=999999\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nDTSTART;TZID=X:00010101T000000\r\n" +
+		"RRULE:FREQ=YEARLY;BYMONTH=1,2,3;BYSETPOS=1\r\nEXDATE:00020101T000000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+	"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270101T000000Z\r\nRRULE:FREQ=MINUTELY;BYMONTH=2;BYMONTHDAY=30\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
 }
 
 // FuzzParse feeds arbitrary bytes to the tolerant iCalendar/vCard parser:
@@ -29,7 +34,11 @@ func FuzzParse(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
+		start := time.Now()
 		fl := Parse(raw)
+		if d := time.Since(start); d > 2*time.Second && len(raw) < 1<<20 {
+			t.Fatalf("slow input: %v for %d bytes", d, len(raw)) // the syncer parses every archived object
+		}
 		switch fl.Kind {
 		case "event", "todo", "contact", "other":
 		default:

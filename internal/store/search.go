@@ -189,16 +189,10 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 	if !q.IncludeDeleted {
 		where = append(where, `i.deleted_at IS NULL`)
 	}
-	// Overlap of [start, end] with [From, To); contacts have no dates and pass.
-	var rng []string
-	if q.From != nil {
-		rng = append(rng, `coalesce(v.dtend, v.due, v.dtstart) >= `+arg(*q.From))
-	}
-	if q.To != nil {
-		rng = append(rng, `coalesce(v.dtstart, v.due) < `+arg(*q.To))
-	}
-	if len(rng) > 0 {
-		where = append(where, `(i.kind = 'contact' OR (`+strings.Join(rng, ` AND `)+`))`)
+	// Any occurrence (series expanded at extraction, see migration 0009)
+	// overlapping [From, To); contacts have no dates and pass.
+	if q.From != nil || q.To != nil {
+		where = append(where, `(i.kind = 'contact' OR v.occ && tstzrange(`+arg(q.From)+`::timestamptz, `+arg(q.To)+`::timestamptz, '[)'))`)
 	}
 	join, distinct, order := `v.id = i.current_version_id`, ``, ``
 	if q.AllVersions {
