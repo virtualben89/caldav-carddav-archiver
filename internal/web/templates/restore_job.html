@@ -31,7 +31,7 @@
 <section class="card" aria-labelledby="facts-h">
   <h2 id="facts-h">{{.T "restore.summary"}}</h2>
   <dl class="facts">
-    <div><dt>{{.T "restore.from"}}</dt><dd>{{$j.SourceLabel}} ({{.T (printf "restore.src_%s" $j.SourceKind)}})</dd></div>
+    <div><dt>{{.T "restore.from"}}</dt><dd class="wrap-any">{{$j.SourceLabel}} ({{.T (printf "restore.src_%s" $j.SourceKind)}})</dd></div>
     <div><dt>{{.T "restore.at"}}</dt><dd>{{if $j.PointInTime}}{{.Time $j.PointInTime}}{{else}}{{.T "restore.src_version"}}{{end}}{{if $j.IncludeDeleted}} · {{.T "restore.with_deleted"}}{{end}}</dd></div>
     <div><dt>{{.T "restore.target"}}</dt><dd>{{if $j.TargetAccountID}}<a href="/admin/accounts/{{$j.TargetAccountID}}">{{$j.TargetEmail}}</a>{{else}}{{.Dash}}{{end}}</dd></div>
     <div><dt>{{.T "restore.options"}}</dt><dd>{{if $j.NewUIDs}}{{.T "restore.new_uids"}}{{else}}{{.T "restore.keep_uids"}}{{end}}{{if eq $j.CollectionKind "calendar"}} · {{if $j.StripScheduling}}{{.T "restore.strip"}}{{else}}{{.T "restore.keep_sched"}}{{end}}{{end}}</dd></div>

@@ -6,7 +6,7 @@
 <section class="card" aria-labelledby="sum-h">
   <h2 id="sum-h">{{.T "restore.summary"}}</h2>
   <dl class="facts">
-    <div><dt>{{.T "restore.from"}}</dt><dd>{{$j.SourceLabel}}</dd></div>
+    <div><dt>{{.T "restore.from"}}</dt><dd class="wrap-any">{{$j.SourceLabel}}</dd></div>
     <div><dt>{{.T "restore.at"}}</dt><dd>{{if $j.PointInTime}}{{.Time $j.PointInTime}}{{else}}{{.T "restore.src_version"}}{{end}}</dd></div>
     <div><dt>{{.T "restore.target"}}</dt><dd>{{$p.Target.Email}} ({{$p.TargetServer}})</dd></div>
     <div><dt>{{.T "restore.name"}}</dt><dd>{{$j.CollectionName}}</dd></div>

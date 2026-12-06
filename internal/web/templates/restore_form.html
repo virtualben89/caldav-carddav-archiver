@@ -7,7 +7,7 @@
   <h2 id="src-h">{{.T "restore.source"}}</h2>
   <dl class="facts">
     <div><dt>{{.T "restore.source_kind"}}</dt><dd>{{.T (printf "restore.src_%s" $s.Kind)}}{{if eq $s.Kind "items"}} ({{len $s.ItemIDs}}){{end}}</dd></div>
-    <div><dt>{{.T "restore.from"}}</dt><dd>{{$s.Label}}</dd></div>
+    <div><dt>{{.T "restore.from"}}</dt><dd class="wrap-any">{{$s.Label}}</dd></div>
     <div><dt>{{.T "restore.collection_kind"}}</dt><dd>{{.T (printf "kind.%s" $s.CollectionKind)}}</dd></div>
     {{with $s.Version}}<div><dt>{{$.T "items.fetched"}}</dt><dd>{{$.Time .FetchedAt}}</dd></div>{{end}}
   </dl>
