@@ -125,7 +125,8 @@ const collectionViewSQL = `SELECT c.id, c.account_id, a.email, c.kind, c.href, c
 	c.deleted_at, c.first_seen_at, c.last_seen_at,
 	(SELECT count(*) FROM items i WHERE i.collection_id = c.id),
 	(SELECT count(*) FROM items i WHERE i.collection_id = c.id AND i.deleted_at IS NOT NULL),
-	coalesce((SELECT max(j.id) FROM restore_jobs j WHERE j.target_account_id = c.account_id AND j.collection_href = c.href), 0)
+	coalesce((SELECT max(j.id) FROM restore_jobs j WHERE j.target_account_id = c.account_id
+		AND (j.collection_href = c.href OR j.splits @> jsonb_build_array(jsonb_build_object('href', c.href)))), 0)
 	FROM collections c JOIN archive_accounts a ON a.id = c.account_id WHERE ` + visible
 
 func scanCollectionView(r pgx.Row) (CollectionView, error) {

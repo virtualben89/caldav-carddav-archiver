@@ -39,6 +39,18 @@ type Server struct {
 	ReadOnly    bool // MKCALENDAR/MKCOL/PUT answer 403, privileges are read-only
 	SOGo        bool // duplicate UID: 409 "Event UID already in use." instead of 403 no-uid-conflict
 	PutFailures int  // the next N PUTs answer 503
+	// OneComponent: MKCALENDAR with more than one component and PUT of a
+	// component the calendar does not list answer 403 supported-calendar-component.
+	OneComponent bool
+	// FirstComponentOnly: MKCALENDAR succeeds but keeps only the first
+	// component; PUTs of other components get 403 supported-calendar-component.
+	FirstComponentOnly bool
+}
+
+func refuseComponent(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><C:supported-calendar-component/></D:error>`)
 }
 
 // Write is a logged state-changing request.
@@ -333,6 +345,13 @@ func (s *Server) mkcol(w http.ResponseWriter, method, path string, body []byte) 
 		for _, x := range mb.Set.Prop.Comps {
 			c.Comps = append(c.Comps, x.Name)
 		}
+		if s.OneComponent && len(c.Comps) > 1 {
+			refuseComponent(w)
+			return
+		}
+		if s.FirstComponentOnly && len(c.Comps) > 1 {
+			c.Comps = c.Comps[:1]
+		}
 	case method == "MKCOL" && strings.HasPrefix(path, "/dav/card/") && strings.Contains(mb.Set.Prop.ResourceType.Inner, "addressbook"):
 		c.Kind, c.Desc = "addressbook", mb.Set.Prop.CardDesc
 	default:
@@ -363,6 +382,16 @@ func (s *Server) putReq(w http.ResponseWriter, r *http.Request, path, data strin
 	if _, exists := c.items[path]; exists && r.Header.Get("If-None-Match") == "*" {
 		http.Error(w, "exists", http.StatusPreconditionFailed)
 		return
+	}
+	if (s.OneComponent || s.FirstComponentOnly) && c.Kind == "calendar" && len(c.Comps) > 0 {
+		ok := false
+		for _, comp := range c.Comps {
+			ok = ok || strings.Contains(data, "BEGIN:"+comp+"\r\n")
+		}
+		if !ok {
+			refuseComponent(w)
+			return
+		}
 	}
 	uid := ""
 	for _, l := range strings.Split(data, "\n") {

@@ -74,6 +74,8 @@ type Engine struct {
 
 	mu     sync.Mutex
 	active map[int64]bool
+
+	splitMu sync.Mutex // job.Splits while workers run (split.go)
 }
 
 // New creates an engine. slot limits concurrent DAV work per source server

@@ -93,7 +93,8 @@ func samplePages(t *testing.T) map[string]any {
 	plan2.Job.StripScheduling, plan2.Job.NewUIDs, plan2.Job.PointInTime = false, true, nil
 	job := store.RestoreJob{ID: 7, CreatedBy: "user:1:admin", CreatedAt: now, SourceKind: "items", SourceLabel: "alice@example.com/2 selected items",
 		PointInTime: &now, IncludeDeleted: true, TargetAccountID: 3, TargetEmail: "c@x", CollectionKind: "calendar", CollectionName: "Restored <b>",
-		CollectionHref: "/dav/cal/c%40x/restored-ab12/", Status: "running", Total: 10, Written: 4, Failed: 1, CancelRequested: true, StartedAt: &now}
+		CollectionHref: "/dav/cal/c%40x/restored-ab12/", Status: "running", Total: 10, Written: 4, Failed: 1, CancelRequested: true, StartedAt: &now,
+		Splits: []store.RestoreSplit{{Component: "VTODO", Name: "Restored <b> (Tasks)", Segment: "restored-ab12-todo", Href: "/dav/cal/c%40x/restored-ab12-todo/"}}}
 	jobDone := job
 	jobDone.Status, jobDone.CancelRequested, jobDone.FinishedAt, jobDone.ArchivedID, jobDone.Error, jobDone.SourceKind, jobDone.PointInTime =
 		"partial", false, &now, 5, "some items failed", "version", nil

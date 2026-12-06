@@ -975,5 +975,7 @@
   "kindn.contact.other": "%d contacts",
   "kindn.other.one": "%d other",
   "kindn.other.other": "%d other",
-  "restore.guarantee_tech": "(Technically: PUT with If-None-Match: * into the new collection only.)"
+  "restore.guarantee_tech": "(Technically: PUT with If-None-Match: * into the new collection only.)",
+
+  "restore.split": "The server accepts only one component type per calendar: %s items were written to the additional new calendar “%s”"
 }

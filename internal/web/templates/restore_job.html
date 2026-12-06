@@ -7,6 +7,7 @@
   <p class="small">{{.T "restore.counts" $j.Total $j.Written $j.Failed $j.Skipped}}</p>
   {{with $j.Error}}<p class="error-text">{{.}}</p>{{end}}
   {{if $j.CollectionHref}}<p class="small">{{.T "restore.on_server"}}: {{if $d.ServerURL}}<a href="{{$d.ServerURL}}" rel="noreferrer"><code class="wrap-any">{{$j.CollectionHref}}</code></a>{{else}}<code class="wrap-any">{{$j.CollectionHref}}</code>{{end}}</p>{{end}}
+  {{range $j.Splits}}{{if .Href}}<p class="small">{{$.T "restore.split" .Component .Name}}: <code class="wrap-any">{{.Href}}</code></p>{{end}}{{end}}
   {{if $j.ArchivedID}}<p class="small"><a href="/archive/collections/{{$j.ArchivedID}}">{{.T "restore.in_archive"}}</a></p>{{else if $j.Finished}}{{if $j.CollectionHref}}<p class="muted small">{{.T "restore.after_sync"}}</p>{{end}}{{end}}
 </div>
 {{end}}

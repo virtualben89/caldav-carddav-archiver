@@ -213,6 +213,13 @@ func (e *Engine) execute(ctx context.Context, job *store.RestoreJob, tgt store.A
 		return store.JobFailed, "creating the collection failed: " + explain(err)
 	}
 	job.CollectionHref = href
+	for _, sp := range job.Splits { // resumed job: its split calendars exist already
+		if sp.Href != "" {
+			if _, err := w.Adopt(ctx, dav.KindCalendar, sp.Segment, e.marker(job.ID)); err != nil {
+				return store.JobFailed, "the " + sp.Component + " collection " + sp.Href + " cannot be adopted: " + err.Error()
+			}
+		}
+	}
 
 	items, err := e.st.OpenRestoreItems(ctx, job.ID)
 	if err != nil {
@@ -294,17 +301,46 @@ func (e *Engine) collection(ctx context.Context, w *dav.Writer, job *store.Resto
 	if err := e.st.MarkCreateAttempted(ctx, job.ID); err != nil {
 		return "", err
 	}
+	props := dav.CollectionProps{DisplayName: job.CollectionName, Description: e.description(job), Components: job.Components}
+	href, err := w.CreateCollection(ctx, job.CollectionKind, job.CollectionSegment, props)
+	var rest []string
+	if err != nil && job.CollectionKind == dav.KindCalendar && len(job.Components) > 1 && componentRefused(err) {
+		// One component per calendar: keep the primary one here, split the rest.
+		primary := primaryComponent(job.Components)
+		for _, c := range job.Components {
+			if c != primary {
+				rest = append(rest, c)
+			}
+		}
+		job.Components = []string{primary}
+		if err := e.st.SetRestoreSplits(ctx, job.ID, job.Components, job.Splits); err != nil {
+			return "", err
+		}
+		props.Components = job.Components
+		href, err = w.CreateCollection(ctx, job.CollectionKind, job.CollectionSegment, props)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := e.st.SetRestoreCollection(ctx, job.ID, href); err != nil {
+		return "", err
+	}
+	job.CollectionHref = href
+	for _, c := range rest {
+		if _, err := e.ensureSplit(ctx, w, job, c); err != nil {
+			return "", fmt.Errorf("%s collection: %w", c, err)
+		}
+	}
+	return href, nil
+}
+
+// description of a new collection; it carries the job marker for adoption.
+func (e *Engine) description(job *store.RestoreJob) string {
 	at := "version of " + job.SourceLabel
 	if job.PointInTime != nil {
 		at = job.PointInTime.UTC().Format(time.RFC3339)
 	}
-	desc := fmt.Sprintf("Restored by caldav-carddav-archiver from %s at %s %s", job.SourceLabel, at, marker)
-	href, err := w.CreateCollection(ctx, job.CollectionKind, job.CollectionSegment,
-		dav.CollectionProps{DisplayName: job.CollectionName, Description: desc, Components: job.Components})
-	if err != nil {
-		return "", err
-	}
-	return href, e.st.SetRestoreCollection(ctx, job.ID, href)
+	return fmt.Sprintf("Restored by caldav-carddav-archiver from %s at %s %s", job.SourceLabel, at, e.marker(job.ID))
 }
 
 // explain adds a hint to common write errors.
@@ -348,7 +384,13 @@ func (e *Engine) writeItem(ctx context.Context, w *dav.Writer, job *store.Restor
 	if job.NewUIDs && it.NewUID == "" && it.UID != "" {
 		it.NewUID = NewUID()
 	}
-	for attempt := 0; ; attempt++ {
+	comp := ""
+	if calendar {
+		comp = itemComponent(raw)
+	}
+	col := e.target(job, comp)
+	uidRetried, splitTried := false, false
+	for {
 		data := raw
 		if calendar && job.StripScheduling {
 			data = StripScheduling(data)
@@ -360,7 +402,7 @@ func (e *Engine) writeItem(ctx context.Context, w *dav.Writer, job *store.Restor
 		if err := e.st.UpdateRestoreItem(ctx, it); err != nil {
 			return
 		}
-		err := e.put(ctx, w, job.CollectionHref, it.Name, []byte(data))
+		err := e.put(ctx, w, col, it.Name, []byte(data))
 		var we *dav.WriteError
 		switch {
 		case err == nil:
@@ -370,8 +412,19 @@ func (e *Engine) writeItem(ctx context.Context, w *dav.Writer, job *store.Restor
 			return
 		case ctx.Err() != nil:
 			return // stays "attempted": resume checks it via If-None-Match
-		case attempt == 0 && dav.UIDConflict(err) && it.UID != "" && !job.NewUIDs:
+		case !uidRetried && dav.UIDConflict(err) && it.UID != "" && !job.NewUIDs:
+			uidRetried = true
 			it.NewUID = NewUID() // fallback: same content under a new UID, reported per item
+			continue
+		case !splitTried && comp != "" && componentRefused(err):
+			// The calendar does not take this component: write it into its own new calendar.
+			splitTried = true
+			href, serr := e.ensureSplit(ctx, w, job, comp)
+			if serr != nil {
+				fail(0, "creating the "+comp+" collection failed: "+explain(serr))
+				return
+			}
+			col = href
 			continue
 		case errors.As(err, &we) && we.Code == http.StatusPreconditionFailed && we.Condition == "" && wasAttempted:
 			// our own write from before an interruption: the name exists in our new collection
@@ -424,7 +477,7 @@ func (e *Engine) finish(ctx context.Context, job store.RestoreJob, status, errTe
 		"written": j.Written, "failed": j.Failed, "status": status}
 	if err := store.Audit(bg, e.st.Pool, actorRunner, "restore.finish", "restore_job", fmt.Sprint(j.ID), map[string]any{
 		"status": status, "written": j.Written, "failed": j.Failed, "skipped": j.Skipped, "collection_href": j.CollectionHref,
-		"error": errText}); err != nil {
+		"splits": j.Splits, "error": errText}); err != nil {
 		return err
 	}
 	ev := store.Event{Kind: store.EvRestoreDone, Severity: "info", Params: params}

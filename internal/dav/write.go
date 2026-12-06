@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Writer is the package's only write path (used by restore). It can create
@@ -24,7 +25,21 @@ import (
 type Writer struct {
 	c     *Client
 	homes map[string][]string // kind -> canonical home hrefs
+	mu    sync.Mutex          // owned: a collection may be created while PUTs run
 	owned map[string]string   // created collection href -> kind
+}
+
+func (w *Writer) own(href, kind string) {
+	w.mu.Lock()
+	w.owned[href] = kind
+	w.mu.Unlock()
+}
+
+func (w *Writer) kindOf(href string) (string, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	k, ok := w.owned[href]
+	return k, ok
 }
 
 // ErrCollectionExists means the target URL of a new collection is taken (405).
@@ -107,7 +122,7 @@ func (w *Writer) CreateCollection(ctx context.Context, kind, segment string, p C
 	}
 	switch code {
 	case http.StatusCreated, http.StatusOK:
-		w.owned[href] = kind
+		w.own(href, kind)
 		return href, nil
 	case http.StatusMethodNotAllowed:
 		return "", ErrCollectionExists
@@ -136,7 +151,7 @@ func (w *Writer) Adopt(ctx context.Context, kind, segment, marker string) (strin
 	}
 	for _, r := range ms.Responses {
 		if p, ok := r.okProp(); ok && strings.Contains(p.CalendarDescription+p.AddressbookDescr, marker) {
-			w.owned[href] = kind
+			w.own(href, kind)
 			return href, nil
 		}
 	}
@@ -152,7 +167,7 @@ func validName(n string) bool {
 // Put stores data as a new member name of a collection this writer created,
 // with If-None-Match: * (412 if the name is taken). It returns the ETag.
 func (w *Writer) Put(ctx context.Context, collection, name string, data []byte) (string, error) {
-	kind, ok := w.owned[collection]
+	kind, ok := w.kindOf(collection)
 	if !ok {
 		return "", errors.New("refusing to write into a collection not created by this restore")
 	}
@@ -177,7 +192,7 @@ func (w *Writer) Put(ctx context.Context, collection, name string, data []byte) 
 
 // Get reads back a member of a collection this writer created (verification).
 func (w *Writer) Get(ctx context.Context, collection, name string) ([]byte, error) {
-	if _, ok := w.owned[collection]; !ok || !validName(name) {
+	if _, ok := w.kindOf(collection); !ok || !validName(name) {
 		return nil, errors.New("invalid read-back request")
 	}
 	code, _, data, err := w.c.do(ctx, http.MethodGet, collection+url.PathEscape(name), "", nil, w.c.opts.MaxResourceBytes)

@@ -252,6 +252,9 @@ func printJob(ctx context.Context, st *store.Store, id int64) error {
 	}
 	fmt.Printf("job %d: %s  total %d, written %d, failed %d, skipped %d\n", j.ID, j.Status, j.Total, j.Written, j.Failed, j.Skipped)
 	fmt.Printf("collection: %q %s\n", j.CollectionName, j.CollectionHref)
+	for _, sp := range j.Splits {
+		fmt.Printf("split:      %s items in %q %s (the server takes one component type per calendar)\n", sp.Component, sp.Name, sp.Href)
+	}
 	if j.Error != "" {
 		fmt.Println("error: " + j.Error)
 	}

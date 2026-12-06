@@ -42,7 +42,9 @@ func TestRestoreCredentialCLI(t *testing.T) {
 	if err := os.WriteFile(secretFile, []byte("pw-alice\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cli := func(args ...string) error { return run(ctx, "account", append([]string{"restore-credential"}, args...)) }
+	cli := func(args ...string) error {
+		return run(ctx, "account", append([]string{"restore-credential"}, args...))
+	}
 
 	// The secret is never a flag value.
 	if err := cli("set", "--id", id, "--secret", "x"); err == nil {

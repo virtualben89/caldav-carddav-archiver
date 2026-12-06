@@ -127,7 +127,18 @@ type RestoreJob struct {
 	Error              string
 	StartedAt          *time.Time
 	FinishedAt         *time.Time
-	ArchivedID         int64 // archived collection with CollectionHref (after a sync), 0 = none
+	ArchivedID         int64          // archived collection with CollectionHref (after a sync), 0 = none
+	Splits             []RestoreSplit // extra collections for components the server refused in the main one
+}
+
+// RestoreSplit is an extra new calendar of a job for one component (e.g.
+// VTODO) that the server would not accept in the job's main calendar.
+type RestoreSplit struct {
+	Component string `json:"component"`
+	Name      string `json:"name"`
+	Segment   string `json:"segment"`
+	Href      string `json:"href,omitempty"`      // "" until created
+	Attempted bool   `json:"attempted,omitempty"` // creation request sent
 }
 
 // Finished reports whether the job reached a final state.
@@ -202,7 +213,7 @@ const jobCols = `j.id, j.created_by, j.created_at, j.source_kind, coalesce(j.sou
 	j.source_item_ids, coalesce(j.source_version_id,0), j.source_label, j.point_in_time, j.include_deleted, coalesce(j.target_account_id,0),
 	coalesce(t.email,''), j.collection_kind, j.collection_name, j.collection_segment, coalesce(j.collection_href,''), j.components,
 	j.new_uids, j.strip_scheduling, j.status, j.cancel_requested, j.create_attempted, j.total, j.written, j.skipped, j.failed,
-	coalesce(j.error,''), j.started_at, j.finished_at,
+	coalesce(j.error,''), j.started_at, j.finished_at, j.splits,
 	coalesce((SELECT c.id FROM collections c WHERE c.account_id = j.target_account_id AND c.href = j.collection_href), 0)
 	FROM restore_jobs j LEFT JOIN archive_accounts t ON t.id = j.target_account_id`
 
@@ -211,7 +222,7 @@ func scanJob(r pgx.Row) (RestoreJob, error) {
 	err := r.Scan(&j.ID, &j.CreatedBy, &j.CreatedAt, &j.SourceKind, &j.SourceAccountID, &j.SourceCollectionID, &j.SourceItemIDs,
 		&j.SourceVersionID, &j.SourceLabel, &j.PointInTime, &j.IncludeDeleted, &j.TargetAccountID, &j.TargetEmail, &j.CollectionKind,
 		&j.CollectionName, &j.CollectionSegment, &j.CollectionHref, &j.Components, &j.NewUIDs, &j.StripScheduling, &j.Status,
-		&j.CancelRequested, &j.CreateAttempted, &j.Total, &j.Written, &j.Skipped, &j.Failed, &j.Error, &j.StartedAt, &j.FinishedAt, &j.ArchivedID)
+		&j.CancelRequested, &j.CreateAttempted, &j.Total, &j.Written, &j.Skipped, &j.Failed, &j.Error, &j.StartedAt, &j.FinishedAt, &j.Splits, &j.ArchivedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return j, ErrNotFound
 	}
@@ -329,6 +340,16 @@ func (s *Store) MarkCreateAttempted(ctx context.Context, id int64) error {
 // SetRestoreCollection records the created collection's canonical href.
 func (s *Store) SetRestoreCollection(ctx context.Context, id int64, href string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE restore_jobs SET collection_href = $2, updated_at = now() WHERE id = $1`, id, href)
+	return err
+}
+
+// SetRestoreSplits stores the job's main components and split collections.
+func (s *Store) SetRestoreSplits(ctx context.Context, id int64, components []string, splits []RestoreSplit) error {
+	if splits == nil {
+		splits = []RestoreSplit{}
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE restore_jobs SET components = $2, splits = $3, updated_at = now() WHERE id = $1`,
+		id, nonNil(components), splits)
 	return err
 }
 

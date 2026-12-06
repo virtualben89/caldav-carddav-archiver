@@ -975,5 +975,7 @@
   "kindn.contact.other": "%d Kontakte",
   "kindn.other.one": "%d Sonstiges",
   "kindn.other.other": "%d Sonstiges",
-  "restore.guarantee_tech": "(Technisch: PUT mit If-None-Match: * ausschließlich in die neue Sammlung.)"
+  "restore.guarantee_tech": "(Technisch: PUT mit If-None-Match: * ausschließlich in die neue Sammlung.)",
+
+  "restore.split": "Der Server erlaubt nur einen Komponententyp pro Kalender: %s-Einträge wurden in den zusätzlichen neuen Kalender „%s“ geschrieben"
 }
