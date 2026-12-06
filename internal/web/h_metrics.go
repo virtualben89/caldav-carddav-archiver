@@ -20,29 +20,34 @@ import (
 // rows of the whole archive, so frequent scrapes must not repeat that.
 // shortcut: one shared 30 s cache; make it configurable if anyone scrapes faster.
 type metricsCache struct {
-	mu   sync.Mutex
-	at   time.Time
-	accs []store.AccountMetric
-	ops  store.OpsCounts
+	mu     sync.Mutex
+	at     time.Time
+	accs   []store.AccountMetric
+	ops    store.OpsCounts
+	totals map[string]map[string]float64 // persistent counters
 }
 
-func (s *Server) cachedMetrics(ctx context.Context) ([]store.AccountMetric, store.OpsCounts, error) {
+func (s *Server) cachedMetrics(ctx context.Context) ([]store.AccountMetric, store.OpsCounts, map[string]map[string]float64, error) {
 	c := &s.mcache
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if time.Since(c.at) < 30*time.Second {
-		return c.accs, c.ops, nil
+		return c.accs, c.ops, c.totals, nil
 	}
 	accs, err := s.st.ArchiveMetrics(ctx)
 	if err != nil {
-		return nil, c.ops, err
+		return nil, c.ops, nil, err
 	}
 	ops, err := s.st.Ops(ctx)
 	if err != nil {
-		return nil, ops, err
+		return nil, ops, nil, err
 	}
-	c.accs, c.ops, c.at = accs, ops, time.Now()
-	return accs, ops, nil
+	totals, err := s.st.MetricTotals(ctx)
+	if err != nil {
+		return nil, ops, nil, err
+	}
+	c.accs, c.ops, c.totals, c.at = accs, ops, totals, time.Now()
+	return accs, ops, totals, nil
 }
 
 // MetricsHandler serves the Prometheus text exposition. With a token
@@ -76,7 +81,7 @@ func (s *Server) MetricsHandler() http.Handler {
 func (s *Server) writeMetrics(ctx context.Context, b *bytes.Buffer) error {
 	metrics.Header(b, "archiver_build_info", "Build information.", "gauge")
 	metrics.Sample(b, "archiver_build_info", [][2]string{{"version", s.opts.Version}, {"goversion", runtime.Version()}}, 1)
-	metrics.Default.Write(b)
+	metrics.Default.Write(b, true) // persistent counters come from the database below
 
 	if s.opts.Scheduler != nil {
 		metrics.Header(b, "archiver_scheduler_active", "Accounts queued or syncing in this process.", "gauge")
@@ -96,9 +101,12 @@ func (s *Server) writeMetrics(ctx context.Context, b *bytes.Buffer) error {
 		metrics.Sample(b, m.name, nil, m.v)
 	}
 
-	accs, ops, err := s.cachedMetrics(ctx)
+	accs, ops, totals, err := s.cachedMetrics(ctx)
 	if err != nil {
 		return err
+	}
+	for _, c := range metrics.Default.Persistent() {
+		c.WriteValues(b, totals[c.Name])
 	}
 	for _, m := range []struct {
 		name, help string
