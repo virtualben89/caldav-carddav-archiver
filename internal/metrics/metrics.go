@@ -145,6 +145,8 @@ var (
 	LoginFailures = NewCounterVec("archiver_login_failures_total", "Failed web logins (password or second factor).")
 	Exports       = NewCounterVec("archiver_exports_total", "ZIP exports started (web and CLI).")
 	RetentionDel  = NewCounterVec("archiver_retention_deleted_total", "Rows removed by retention runs by kind (versions, items).", "kind")
+	RestoreJobs   = NewCounterVec("archiver_restore_jobs_total", "Finished restore jobs by status (done, partial, failed, canceled).", "status")
+	RestoreItems  = NewCounterVec("archiver_restore_items_total", "Restore item writes by result (written, failed).", "result")
 )
 
 // Header writes HELP and TYPE lines.

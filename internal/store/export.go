@@ -68,9 +68,13 @@ func (sn *Snapshot) Collections(ctx context.Context, accountID, collectionID int
 // ExportItem is an item in the version that was current at the snapshot time.
 type ExportItem struct {
 	ItemID    int64
+	VersionID int64
 	Href      string
 	UID       string
 	Kind      string
+	ColKind   string // kind of the item's collection (calendar, addressbook)
+	ColID     int64
+	Title     string // summary or FN of that version
 	VersionNo int
 	SHA256    []byte
 	FetchedAt time.Time
@@ -83,23 +87,34 @@ type ExportItem struct {
 // deleted at At if a deletion interval [deleted_at, restored_at) of the item
 // or of its collection contains At. Deleted items are skipped unless includeDeleted.
 func (sn *Snapshot) Items(ctx context.Context, collectionID int64, includeDeleted bool, fn func(ExportItem) error) error {
+	return sn.items(ctx, `i.collection_id = $3`, collectionID, includeDeleted, fn)
+}
+
+// ItemsByID is Items for a selection of item ids (any collections), e.g. a
+// restore of selected items. Items without a version at At are left out.
+func (sn *Snapshot) ItemsByID(ctx context.Context, ids []int64, includeDeleted bool, fn func(ExportItem) error) error {
+	return sn.items(ctx, `i.id = ANY($3)`, ids, includeDeleted, fn)
+}
+
+// items runs the point-in-time query; pred is a constant using $3 = arg.
+func (sn *Snapshot) items(ctx context.Context, pred string, arg any, includeDeleted bool, fn func(ExportItem) error) error {
 	rows, err := sn.tx.Query(ctx, `SELECT * FROM (
-		SELECT i.id, i.href, i.uid, i.kind, v.version_no, v.sha256, v.fetched_at, v.raw,
+		SELECT i.id, v.id AS version_id, i.href, i.uid, i.kind, c.kind AS col_kind, c.id AS col_id, v.title, v.version_no, v.sha256, v.fetched_at, v.raw,
 			EXISTS (SELECT 1 FROM collection_deletions cd
 				WHERE cd.collection_id = c.id AND cd.deleted_at <= $4 AND (cd.restored_at IS NULL OR cd.restored_at > $4)) OR EXISTS (SELECT 1 FROM item_deletions d
 				WHERE d.item_id = i.id AND d.deleted_at <= $4 AND (d.restored_at IS NULL OR d.restored_at > $4)) AS deleted
 		FROM items i JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
-		JOIN LATERAL (SELECT x.version_no, x.sha256, x.fetched_at, x.raw FROM item_versions x
+		JOIN LATERAL (SELECT x.id, coalesce(x.summary, x.fn, '') AS title, x.version_no, x.sha256, x.fetched_at, x.raw FROM item_versions x
 			WHERE x.item_id = i.id AND x.fetched_at <= $4 ORDER BY x.version_no DESC LIMIT 1) v ON true
-		WHERE `+visible+` AND i.collection_id = $3) t
-		WHERE $5 OR NOT deleted ORDER BY id`, sn.v.Admin, sn.v.UserID, collectionID, sn.At, includeDeleted)
+		WHERE `+visible+` AND `+pred+`) t
+		WHERE $5 OR NOT deleted ORDER BY id`, sn.v.Admin, sn.v.UserID, arg, sn.At, includeDeleted)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var it ExportItem
-		if err := rows.Scan(&it.ItemID, &it.Href, &it.UID, &it.Kind, &it.VersionNo, &it.SHA256, &it.FetchedAt, &it.Raw, &it.Deleted); err != nil {
+		if err := rows.Scan(&it.ItemID, &it.VersionID, &it.Href, &it.UID, &it.Kind, &it.ColKind, &it.ColID, &it.Title, &it.VersionNo, &it.SHA256, &it.FetchedAt, &it.Raw, &it.Deleted); err != nil {
 			return err
 		}
 		if err := fn(it); err != nil {

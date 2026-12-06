@@ -12,6 +12,10 @@
   <div><dt>{{.T "items.last_seen"}}</dt><dd>{{$.Time $it.LastSeenAt}}</dd></div>
   <div><dt>{{.T "count.versions"}}</dt><dd>{{$it.Versions}}</dd></div>
 </dl>
+{{if .Admin}}<div class="actions">
+  <a class="btn" href="/admin/restore/new?item={{$it.ID}}">{{.T "restore.item"}}</a>
+  {{if $v.ID}}<a class="btn" href="/admin/restore/new?version={{$v.ID}}">{{.T "restore.this_version" $v.No}}</a>{{end}}
+</div>{{end}}
 
 {{if $v.ID}}
 <section class="card" aria-labelledby="fields-h">
@@ -52,6 +56,7 @@
         <td class="actions">
           <a href="/archive/items/{{$it.ID}}?v={{.ID}}#raw"{{if eq .ID $v.ID}} aria-current="true"{{end}}>{{$.T "items.view_raw"}}</a>
           <a href="/archive/versions/{{.ID}}/download" download>{{$.T "items.download"}}</a>
+          {{if $.Admin}}<a href="/admin/restore/new?version={{.ID}}">{{$.T "restore.version_short"}}</a>{{end}}
         </td>
       </tr>
     {{end}}

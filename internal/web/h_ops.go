@@ -444,6 +444,29 @@ func (p *Page) ActionLabel(action string) string {
 	return action
 }
 
+// ActorLabel renders an audit/job actor key: username for "user:<id>:<name>",
+// "CLI" for the command line, "System" for background actors.
+func (p *Page) ActorLabel(actor string) string {
+	if parts := strings.SplitN(actor, ":", 3); len(parts) == 3 && parts[0] == "user" {
+		return parts[2]
+	}
+	if actor == "cli" {
+		return p.T("actor.cli")
+	}
+	return p.T("actor.system")
+}
+
+// KindCounts renders per-kind counts like "3 events, 1 task" in a stable order.
+func (p *Page) KindCounts(m map[string]int) string {
+	var out []string
+	for _, k := range []string{"event", "todo", "contact", "other"} {
+		if n := m[k]; n > 0 {
+			out = append(out, p.TN("kindn."+k, n))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // DetailIP returns the "ip" field of audit details ("" if none).
 func (p *Page) DetailIP(details []byte) string {
 	var d struct {

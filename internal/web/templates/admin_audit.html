@@ -24,7 +24,7 @@
   {{range $d.Entries}}
     <tr>
       <td>{{$.Time .TS}}</td>
-      <td class="small wrap-any">{{.Actor}}</td>
+      <td class="small wrap-any">{{$.ActorLabel .Actor}}</td>
       <td>{{$.ActionLabel .Action}}<div class="muted small"><code>{{.Action}}</code></div></td>
       <td class="small">{{if .TargetType}}{{.TargetType}} {{.TargetID}}{{else}}{{$.Dash}}{{end}}</td>
       <td>{{if ne (len .Details) 2}}<details><summary>{{$.T "audit.show"}}</summary><pre class="raw small">{{prettyjson .Details}}</pre></details>{{else}}{{$.Dash}}{{end}}</td>

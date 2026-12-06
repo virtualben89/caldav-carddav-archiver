@@ -1,0 +1,70 @@
+{{define "restore_progress"}}{{$d := .Data}}{{$j := $d.Job}}
+<div id="restore-progress" class="syncbox" aria-live="polite"{{if not $j.Finished}} hx-get="/admin/restore/{{$j.ID}}/progress" hx-trigger="every 3s" hx-swap="outerHTML"{{end}}>
+  <p><span class="badge st-{{$j.Status}}">{{.T (printf "restore.st_%s" $j.Status)}}</span>
+    {{if $j.CancelRequested}}{{if not $j.Finished}}<span class="muted">{{.T "restore.cancelling"}}</span>{{end}}{{end}}
+    {{if not $j.Finished}}<a href="/admin/restore/{{$j.ID}}">{{.T "sync.refresh"}}</a>{{end}}</p>
+  <progress max="{{$j.Total}}" value="{{add $j.Written $j.Failed}}" aria-label="{{.T "restore.progress"}}">{{add $j.Written $j.Failed}} / {{$j.Total}}</progress>
+  <p class="small">{{.T "restore.counts" $j.Total $j.Written $j.Failed $j.Skipped}}</p>
+  {{with $j.Error}}<p class="error-text">{{.}}</p>{{end}}
+  {{if $j.CollectionHref}}<p class="small">{{.T "restore.on_server"}}: {{if $d.ServerURL}}<a href="{{$d.ServerURL}}" rel="noreferrer"><code class="wrap-any">{{$j.CollectionHref}}</code></a>{{else}}<code class="wrap-any">{{$j.CollectionHref}}</code>{{end}}</p>{{end}}
+  {{if $j.ArchivedID}}<p class="small"><a href="/archive/collections/{{$j.ArchivedID}}">{{.T "restore.in_archive"}}</a></p>{{else if $j.Finished}}{{if $j.CollectionHref}}<p class="muted small">{{.T "restore.after_sync"}}</p>{{end}}{{end}}
+</div>
+{{end}}
+
+{{define "content"}}{{$d := .Data}}{{$j := $d.Job}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/restore">{{.T "restore.jobs_title"}}</a> › <span aria-current="page">#{{$j.ID}}</span></nav>
+<div class="titlebar">
+  <h1>{{.T "restore.job_n" $j.ID}}: {{$j.CollectionName}}</h1>
+  {{if not $j.Finished}}
+  <form method="post" action="/admin/restore/{{$j.ID}}/cancel" class="inline">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button class="btn danger" type="submit"{{if $j.CancelRequested}} disabled{{end}}>{{.T "restore.cancel"}}</button>
+  </form>
+  {{end}}
+</div>
+
+<div class="grid2">
+<section class="card" aria-labelledby="st-h">
+  <h2 id="st-h">{{.T "restore.status"}}</h2>
+  {{template "restore_progress" .}}
+</section>
+<section class="card" aria-labelledby="facts-h">
+  <h2 id="facts-h">{{.T "restore.summary"}}</h2>
+  <dl class="facts">
+    <div><dt>{{.T "restore.from"}}</dt><dd class="wrap-any">{{$j.SourceLabel}} ({{.T (printf "restore.src_%s" $j.SourceKind)}})</dd></div>
+    <div><dt>{{.T "restore.at"}}</dt><dd>{{if $j.PointInTime}}{{.Time $j.PointInTime}}{{else}}{{.T "restore.src_version"}}{{end}}{{if $j.IncludeDeleted}} · {{.T "restore.with_deleted"}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.target"}}</dt><dd>{{if $j.TargetAccountID}}<a href="/admin/accounts/{{$j.TargetAccountID}}">{{$j.TargetEmail}}</a>{{else}}{{.Dash}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.options"}}</dt><dd>{{if $j.NewUIDs}}{{.T "restore.new_uids"}}{{else}}{{.T "restore.keep_uids"}}{{end}}{{if eq $j.CollectionKind "calendar"}} · {{if $j.StripScheduling}}{{.T "restore.strip"}}{{else}}{{.T "restore.keep_sched"}}{{end}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.created"}}</dt><dd>{{.Time $j.CreatedAt}} · {{.ActorLabel $j.CreatedBy}}</dd></div>
+    <div><dt>{{.T "restore.finished"}}</dt><dd>{{.Time $j.FinishedAt}}</dd></div>
+  </dl>
+</section>
+</div>
+
+<section aria-labelledby="report-h">
+  <h2 id="report-h">{{.T "restore.report"}}</h2>
+  <p>{{if $d.Failed}}<a href="/admin/restore/{{$j.ID}}">{{.T "restore.show_all"}}</a>{{else}}<a href="/admin/restore/{{$j.ID}}?failed=1">{{.T "restore.show_failed"}}</a>{{end}}</p>
+  {{if $d.Items}}
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{.T "restore.report"}}"><table>
+    <thead><tr><th scope="col">{{.T "items.title"}}</th><th scope="col">{{.T "restore.resource"}}</th><th scope="col">{{.T "restore.status"}}</th>
+      <th scope="col">{{.T "restore.new_uid"}}</th><th scope="col">{{.T "runs.error"}}</th></tr></thead>
+    <tbody>
+    {{range $d.Items}}
+      <tr>
+        <td>{{if .ItemID}}<a href="/archive/items/{{.ItemID}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a>{{else}}{{or .Title $.Dash}}{{end}}</td>
+        <td><code class="wrap-any">{{.Name}}</code></td>
+        <td><span class="badge st-{{if eq .Status "written"}}success{{else if eq .Status "failed"}}failed{{else}}partial{{end}}">{{$.T (printf "restore.item_%s" .Status)}}</span></td>
+        <td class="small">{{if .NewUID}}<code class="wrap-any">{{.NewUID}}</code>{{else}}{{$.Dash}}{{end}}</td>
+        <td class="small">{{if .Error}}{{short .Error 300}}{{else}}{{$.Dash}}{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  <nav class="pager" aria-label="{{.T "items.pages"}}">
+    {{if gt $d.Page 1}}<a href="/admin/restore/{{$j.ID}}?page={{add $d.Page -1}}{{if $d.Failed}}&amp;failed=1{{end}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
+    <span>{{.T "items.page" $d.Page $d.Pages}}</span>
+    {{if lt $d.Page $d.Pages}}<a href="/admin/restore/{{$j.ID}}?page={{add $d.Page 1}}{{if $d.Failed}}&amp;failed=1{{end}}" rel="next">{{.T "items.next"}} ›</a>{{end}}
+  </nav>
+  {{else}}<p class="empty">{{.T "restore.no_items"}}</p>{{end}}
+</section>
+{{end}}

@@ -1,7 +1,8 @@
 {{define "content"}}{{$c := .Data.Collection}}
 <nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/archive">{{.T "nav.archive"}}</a> ›
   <a href="/archive/accounts/{{$c.AccountID}}">{{$c.AccountEmail}}</a> › <span aria-current="page">{{or $c.DisplayName $c.Href}}</span></nav>
-<h1>{{or $c.DisplayName $c.Href}} {{if $c.DeletedAt}}<span class="badge st-failed">{{.T "col.deleted_since"}} {{$.Time $c.DeletedAt}}</span>{{end}}</h1>
+<h1>{{or $c.DisplayName $c.Href}} {{if $c.DeletedAt}}<span class="badge st-failed">{{.T "col.deleted_since"}} {{$.Time $c.DeletedAt}}</span>{{end}}
+  {{if $c.RestoredBy}}<span class="badge restored">{{if .Admin}}<a href="/admin/restore/{{$c.RestoredBy}}">{{.T "restore.badge" $c.RestoredBy}}</a>{{else}}{{.T "restore.badge" $c.RestoredBy}}{{end}}</span>{{end}}</h1>
 <p class="muted small">{{.T (printf "kind.%s" $c.Kind)}} · <code>{{$c.Href}}</code></p>
 <div class="actions">
   <form method="post" action="/export" class="inline">
@@ -11,6 +12,7 @@
   </form>
   <a href="/export?account={{$c.AccountID}}&amp;collection={{$c.ID}}">{{.T "export.options"}}</a>
   <a href="/search?account={{$c.AccountID}}&amp;collection={{$c.ID}}">{{.T "search.in_collection"}}</a>
+  {{if .Admin}}<a href="/admin/restore/new?collection={{$c.ID}}">{{.T "restore.collection"}}</a>{{end}}
 </div>
 
 {{if .Data.Deletions}}
@@ -43,14 +45,18 @@
 
 <p class="muted">{{.TN "items.count" .Data.Total}}</p>
 {{if .Data.Items}}
+{{if .Admin}}<form id="restore-sel" method="get" action="/admin/restore/new"></form>{{end}}
 <div class="table-wrap" role="region" tabindex="0" aria-label="{{$.T "count.items"}}"><table>
   <thead><tr>
+    {{if .Admin}}<th scope="col"><span class="visually-hidden">{{.T "restore.select"}}</span></th>{{end}}
     <th scope="col">{{.T "items.title"}}</th><th scope="col">{{.T "items.kind"}}</th><th scope="col">{{.T "items.start"}}</th>
     <th scope="col" class="num">{{.T "count.versions"}}</th><th scope="col">{{.T "items.updated"}}</th>
   </tr></thead>
   <tbody>
   {{range .Data.Items}}
     <tr{{if .DeletedAt}} class="deleted"{{end}}>
+      {{if $.Admin}}<td class="pick"><div class="check"><input id="sel-{{.ID}}" form="restore-sel" name="item" type="checkbox" value="{{.ID}}">
+        <label for="sel-{{.ID}}" class="visually-hidden">{{or .Title ($.T "items.untitled")}}</label></div></td>{{end}}
       <td><a href="/archive/items/{{.ID}}">{{or .Title (printf "(%s)" ($.T "items.untitled"))}}</a>
         {{if .DeletedAt}} <span class="badge st-failed">{{$.T "items.deleted"}}</span>{{end}}</td>
       <td>{{$.T (printf "kind.%s" .Kind)}}</td><td>{{$.Date .Start}}</td>
@@ -59,6 +65,7 @@
   {{end}}
   </tbody>
 </table></div>
+{{if .Admin}}<p><button class="btn" type="submit" form="restore-sel">{{.T "restore.selected"}}</button></p>{{end}}
 <nav class="pager" aria-label="{{.T "items.pages"}}">
   {{if .Data.PrevURL}}<a href="{{.Data.PrevURL}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
   <span>{{.T "items.page" .Data.Page .Data.Pages}}</span>

@@ -76,6 +76,11 @@ type prop struct {
 	CurrentUserPrincipal hrefs  `xml:"DAV: current-user-principal"`
 	CalendarHomeSet      hrefs  `xml:"urn:ietf:params:xml:ns:caldav calendar-home-set"`
 	AddressbookHomeSet   hrefs  `xml:"urn:ietf:params:xml:ns:carddav addressbook-home-set"`
+	Privileges           *privs `xml:"DAV: current-user-privilege-set"`
+}
+
+type privs struct {
+	Privileges []elems `xml:"DAV: privilege"`
 }
 
 type comps struct {
@@ -100,6 +105,9 @@ func (r *response) okProp() (prop, bool) {
 		}
 		if p.SupportedComponents != nil {
 			out.SupportedComponents = p.SupportedComponents
+		}
+		if p.Privileges != nil {
+			out.Privileges = p.Privileges
 		}
 		for _, s := range []struct {
 			dst *string

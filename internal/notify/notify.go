@@ -76,6 +76,10 @@ func linkPath(d store.Delivery) string {
 		}
 	case store.EvGuard:
 		return "/admin/guards"
+	case store.EvRestoreDone, store.EvRestoreFailed:
+		if j := id("job_id"); j != "" {
+			return "/admin/restore/" + j
+		}
 	case store.EvLoginLockout, store.EvAdminCreated:
 		if u := id("user_id"); u != "" {
 			return "/admin/users/" + u

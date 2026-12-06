@@ -43,7 +43,8 @@ func TestFormat(t *testing.T) {
 	// Every event kind has texts in both languages without leftover placeholders for its parameters.
 	params := map[string]any{"account_id": float64(1), "email": "e@x", "failures": 2, "error": "x", "status": "success", "withheld": 3,
 		"active": 4, "scope": "items", "reason": "missing", "server_id": 1, "days": 30, "versions": 5, "items": 6, "secrets": 7,
-		"key_id": "ab12", "username": "bob", "ip": "10.0.0.1", "actor": "cli", "user_id": float64(2)}
+		"key_id": "ab12", "username": "bob", "ip": "10.0.0.1", "actor": "cli", "user_id": float64(2),
+		"job_id": float64(9), "name": "Restored-x", "written": 3, "failed": 1, "total": 4}
 	for _, kind := range append(store.EventKinds, store.EvTest) {
 		for _, lang := range i18n.Languages {
 			m := Format(cat, lang, "I", "", store.Delivery{Kind: kind, Params: params})

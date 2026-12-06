@@ -15,6 +15,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dav"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/importer"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/provider"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/restore"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/scheduler"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 )
@@ -74,6 +75,31 @@ func samplePages(t *testing.T) map[string]any {
 		t.Fatal(err)
 	}
 	mcSrv := store.Server{ID: 2, Kind: "mailcow", Name: "mc", BaseURL: "https://mc.example", LastAPIError: "x"}
+	cols[0].RestoredBy = 3
+	accR := acc
+	accR.RestoreMode, accR.RestoreUsername, accR.RestoreTestedAt, accR.RestoreTestError = "app_password", "alice-write", &now, "PROPFIND /dav/: 401"
+	accS := acc3
+	accS.RestoreMode, accS.RestoreUsername, accS.RestoreTestedAt = "service_account", "c@x", &now
+	src := &restore.Source{Kind: "collection", AccountID: 1, AccountEmail: "alice@example.com", CollectionID: 1, CollectionKind: "calendar",
+		Label: "alice@example.com/Work <b>", OrigName: "Work", Cutoff: &now}
+	rin := restoreInput{CollectionID: 1, At: "2026-12-01T10:00", IncludeDeleted: true, Target: 1, Name: "Restored-2026-12-04 1130 Work", Strip: true}
+	plan := &restore.Plan{Job: store.RestoreJob{SourceKind: "collection", SourceLabel: "alice@example.com/Work", PointInTime: &now,
+		CollectionKind: "calendar", CollectionName: "Restored-2026-12-04 1130 Work <b>", StripScheduling: true, TargetEmail: "alice@example.com"},
+		Items: []restore.PlanItem{{RestoreJobItem: store.RestoreJobItem{ItemID: 1, Kind: "event", Title: "Meeting <b>", Name: "uid-1.ics", Deleted: true}, Size: 120, Scheduling: true, DupUID: true},
+			{RestoreJobItem: store.RestoreJobItem{ItemID: 2, Kind: "todo", Name: "uid-2.ics"}, Size: 80}},
+		Kinds: map[string]int{"event": 1, "todo": 1}, Deleted: 1, Bytes: 200, DupUIDs: 1, Scheduling: 1, Target: store.Account{ID: 1, Email: "alice@example.com"},
+		TargetServer: "mail", SourceCutoff: &now, At: now}
+	plan2 := *plan
+	plan2.Job.StripScheduling, plan2.Job.NewUIDs, plan2.Job.PointInTime = false, true, nil
+	job := store.RestoreJob{ID: 7, CreatedBy: "user:1:admin", CreatedAt: now, SourceKind: "items", SourceLabel: "alice@example.com/2 selected items",
+		PointInTime: &now, IncludeDeleted: true, TargetAccountID: 3, TargetEmail: "c@x", CollectionKind: "calendar", CollectionName: "Restored <b>",
+		CollectionHref: "/dav/cal/c%40x/restored-ab12/", Status: "running", Total: 10, Written: 4, Failed: 1, CancelRequested: true, StartedAt: &now}
+	jobDone := job
+	jobDone.Status, jobDone.CancelRequested, jobDone.FinishedAt, jobDone.ArchivedID, jobDone.Error, jobDone.SourceKind, jobDone.PointInTime =
+		"partial", false, &now, 5, "some items failed", "version", nil
+	jitems := []store.RestoreJobItem{{ItemID: 1, Title: "Meeting <b>", Name: "a.ics", Status: "written", NewUID: "8c1d…"},
+		{ItemID: 2, Name: "b.ics", Status: "failed", HTTPStatus: 403, Error: "PUT /dav/cal/x/b.ics: status 403 (valid-calendar-data)"},
+		{Name: "c.ics", Status: "pending"}, {ItemID: 4, Name: "d.ics", Status: "skipped"}, {ItemID: 5, Name: "e.ics", Status: "attempted"}}
 	scope := scopeData{Accounts: []store.AccountView{acc, acc2}, Groups: groupCollections(cols), Account: 1, Collection: 2, ForExport: true}
 	return map[string]any{
 		"login":                    loginData{Next: "/x", Username: "admin"},
@@ -156,6 +182,23 @@ func samplePages(t *testing.T) map[string]any {
 			Users: users, Assigned: []int64{2}, Runs: runs, Tested: true,
 			Test: []dav.Collection{{Kind: "calendar", Href: "/c/", DisplayName: "Cal"}}, CanService: true,
 			Preview: &store.RetentionCounts{Versions: 12, Items: 1, ItemVers: 3}, PreviewDays: 30, PreviewInput: 30, DefaultRetention: 365},
+		"admin_account#restore": accountPageData{Account: accR, Status: st, CanService: true, RestoreTested: true, RestoreErr: "PROPFIND /dav/: 401"},
+		"admin_account#restore_ok": accountPageData{Account: accS, Status: st, RestoreTested: true, RestoreHomes: []restore.HomeCheck{
+			{Kind: "calendar", Href: "/dav/cal/c/", Privileges: []string{"all", "read"}, CanCreate: true}, {Kind: "addressbook", Href: "/dav/card/c/", Privileges: []string{"read"}}}},
+		"restore_form": restoreFormData{In: rin, Source: src, Targets: []store.AccountView{acc, accR, accS}, Now: "2026-12-04T11:30", Zone: "Europe/Berlin"},
+		"restore_form#items": restoreFormData{In: restoreInput{ItemIDs: []int64{1, 2}, Target: 3, Name: "x"}, Targets: []store.AccountView{accS},
+			Source: &restore.Source{Kind: "items", ItemIDs: []int64{1, 2}, CollectionKind: "addressbook", Label: "a@x/2 selected items"}},
+		"restore_form#version": restoreFormData{In: restoreInput{VersionID: 2, Name: "x", NewUIDs: true}, Targets: []store.AccountView{acc},
+			Source: &restore.Source{Kind: "version", CollectionKind: "calendar", Label: "a@x/Work v2", Version: &v2}},
+		"restore_preview": restoreFormData{In: rin, Plan: plan, Shown: plan.Items[:1], AtExact: "2026-12-04T10:30:00Z", BeforeCut: true,
+			Targets: []store.AccountView{acc}, Target: &acc},
+		"restore_preview#nocred": restoreFormData{In: restoreInput{ItemIDs: []int64{1}}, Plan: &plan2, Shown: plan2.Items, NoCred: true},
+		"restore_job":            restoreJobData{Job: job, Items: jitems, Total: 5, Page: 1, Pages: 2, ServerURL: "https://mail.example/dav/cal/c%40x/restored-ab12/", Running: true},
+		"restore_job#done":       restoreJobData{Job: jobDone, Items: jitems[1:2], Total: 1, Failed: true, Page: 2, Pages: 2},
+		"restore_job#queued":     restoreJobData{Job: store.RestoreJob{ID: 8, Status: "queued", SourceKind: "collection", CollectionName: "x", CollectionKind: "addressbook", CreatedAt: now}, Page: 1, Pages: 1},
+		"restore_jobs": restoreJobsData{Jobs: []store.RestoreJob{job, jobDone}, Accounts: []store.AccountView{acc}, Statuses: store.JobStatuses,
+			Status: "partial", Account: 1, Page: 2, Pages: 3, PrevURL: "/p1", NextURL: "/p3"},
+		"restore_jobs#none": restoreJobsData{Statuses: store.JobStatuses, Page: 1, Pages: 1},
 		"admin_account#svc": accountPageData{Account: acc3, Status: syncStatus{AccountID: 3, Enabled: true, Available: true, Account: acc3},
 			DefaultRetention: 90},
 		"admin_account#empty": accountPageData{Account: acc2, Status: syncStatus{AccountID: 2, Active: true}},
@@ -215,7 +258,19 @@ func TestRenderAllPagesBothLanguages(t *testing.T) {
 		}
 	}
 	pages := renderAll(t, s, admin)
-	renderAll(t, s, &store.User{ID: 2, Username: "bob", Role: "user"})
+	userPages := renderAll(t, s, &store.User{ID: 2, Username: "bob", Role: "user"})
+	// Restore entry points (links, checkboxes) exist for admins only.
+	for _, p := range []string{"archive_collection/en", "archive_item/de", "search/en"} {
+		if !strings.Contains(pages[p], "/admin/restore/new") || strings.Contains(userPages[p], "/admin/restore") || strings.Contains(userPages[p], `name="item"`) {
+			t.Errorf("%s: restore controls wrong for role", p)
+		}
+	}
+	if !strings.Contains(pages["archive_collection/en"], `form="restore-sel" name="item" type="checkbox" value="1"`) {
+		t.Error("restore checkboxes missing")
+	}
+	if a := pages["admin_account#restore/en"]; !strings.Contains(a, `name="restore_secret" type="password"`) || strings.Contains(a, `name="restore_secret" type="password" autocomplete="new-password" maxlength="4096" value`) {
+		t.Error("restore secret field not write-only")
+	}
 	renderAll(t, s, nil)
 	if len(missing) > 0 {
 		var keys []string

@@ -144,6 +144,50 @@
 </section>
 </div>
 
+<section class="card" aria-labelledby="restore-h">
+  <h2 id="restore-h">{{.T "restore.cred_title"}}</h2>
+  <p class="muted">{{.T "restore.cred_intro"}}</p>
+  <dl class="facts">
+    <div><dt>{{.T "restore.cred_current"}}</dt><dd>{{if $a.RestoreMode}}{{.T (printf "restore.mode_%s" $a.RestoreMode)}} · <code>{{$a.RestoreUsername}}</code>{{else}}{{.T "restore.no_credential"}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.cred_tested"}}</dt><dd>{{if $a.RestoreTestedAt}}{{.Time $a.RestoreTestedAt}} · {{if $a.RestoreTestError}}<span class="badge st-failed">{{.T "restore.test_failed_short"}}</span>{{else}}<span class="badge st-success">{{.T "restore.test_ok_short"}}</span>{{end}}{{else}}{{.Dash}}{{end}}</dd></div>
+  </dl>
+  <div class="grid2">
+  <form method="post" action="/admin/accounts/{{$a.ID}}/restore-credential" class="stack">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <fieldset class="choices">
+      <legend>{{.T "restore.cred_mode"}}</legend>
+      <div class="check"><input id="rm-none" name="restore_mode" type="radio" value="none"{{if not $a.RestoreMode}} checked{{end}}><label for="rm-none">{{.T "restore.no_credential"}}</label></div>
+      <div class="check"><input id="rm-app" name="restore_mode" type="radio" value="app_password"{{if eq $a.RestoreMode "app_password"}} checked{{end}}><label for="rm-app">{{.T "restore.mode_app_password"}}</label></div>
+      <div class="check"><input id="rm-svc" name="restore_mode" type="radio" value="service_account"{{if eq $a.RestoreMode "service_account"}} checked{{end}}{{if not .Data.CanService}} disabled{{end}}><label for="rm-svc">{{.T "restore.mode_service_account"}}</label></div>
+    </fieldset>
+    {{if not .Data.CanService}}<p class="hint">{{.T "acc.no_service"}}</p>{{end}}
+    <label for="restore-user">{{.T "restore.cred_username"}}</label>
+    <input id="restore-user" name="restore_username" maxlength="254" value="{{or $a.RestoreUsername $a.Email}}" autocomplete="off" aria-describedby="restore-user-hint">
+    <p id="restore-user-hint" class="hint">{{.T "restore.cred_username_hint"}}</p>
+    <label for="restore-secret">{{.T "restore.cred_secret"}}</label>
+    <input id="restore-secret" name="restore_secret" type="password" autocomplete="new-password" maxlength="4096" aria-describedby="restore-secret-hint">
+    <p id="restore-secret-hint" class="hint">{{.T "restore.cred_secret_hint"}}</p>
+    <div><button class="btn" type="submit">{{.T "form.save"}}</button></div>
+  </form>
+  <div>
+    <form method="post" action="/admin/accounts/{{$a.ID}}/restore-test" hx-post="/admin/accounts/{{$a.ID}}/restore-test" hx-target="#restore-test" hx-select="#restore-test" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button class="btn" type="submit"{{if not $a.RestoreMode}} disabled{{end}}>{{.T "restore.test"}}</button>
+    </form>
+    <p class="hint">{{.T "restore.test_hint"}}</p>
+    <div id="restore-test" aria-live="polite">
+    {{if .Data.RestoreTested}}
+      {{if .Data.RestoreErr}}<p class="flash err" role="alert">{{.T "restore.test_failed"}}: {{.Data.RestoreErr}}</p>
+      {{else}}<p class="flash ok" role="status">{{.T "restore.test_ok"}}</p>{{end}}
+      {{if .Data.RestoreHomes}}<ul class="plain">
+      {{range .Data.RestoreHomes}}<li>{{$.T (printf "kind.%s" .Kind)}}: <code class="small">{{.Href}}</code> – {{if .CanCreate}}<span class="badge st-success">{{$.T "restore.can_create"}}</span>{{else}}<span class="badge st-failed">{{$.T "restore.cannot_create"}}</span>{{end}} <span class="muted small">{{join .Privileges ", "}}</span></li>{{end}}
+      </ul>{{end}}
+    {{end}}
+    </div>
+  </div>
+  </div>
+</section>
+
 <section aria-labelledby="runs-h">
   <h2 id="runs-h">{{.T "dash.runs"}}</h2>
   {{template "runs" .}}

@@ -33,6 +33,19 @@ type Server struct {
 	FailMulti   bool     // multiget returns 500
 	SyncPage    int      // >0: truncate sync-collection results to this many (507)
 	NoSyncToken bool     // collections expose no sync-token (forces ctag/etag path)
+
+	// Write support (restore). Every non-read request is logged in Writes.
+	Writes      []Write
+	ReadOnly    bool // MKCALENDAR/MKCOL/PUT answer 403, privileges are read-only
+	SOGo        bool // duplicate UID: 409 "Event UID already in use." instead of 403 no-uid-conflict
+	PutFailures int  // the next N PUTs answer 503
+}
+
+// Write is a logged state-changing request.
+type Write struct {
+	Method, Path string
+	Header       http.Header
+	Body         string
 }
 
 // Collection is a calendar or address book in the fake server.
@@ -40,6 +53,7 @@ type Collection struct {
 	Href  string
 	Kind  string // calendar or addressbook
 	Name  string
+	Desc  string
 	Comps []string // calendar components
 	Extra string   // extra resourcetype XML, e.g. `<C:schedule-inbox/>`
 	items map[string]item
@@ -84,6 +98,50 @@ func (s *Server) RemoveCollection(href string) {
 func (s *Server) Put(col, name, data string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.put(col, name, data)
+}
+
+// Get returns a member's data ("" if missing).
+func (s *Server) Get(col, name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.cols[col]; c != nil {
+		return c.items[col+name].data
+	}
+	return ""
+}
+
+// Members returns the member hrefs of a collection (sorted).
+func (s *Server) Members(col string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.cols[col]; c != nil {
+		return sortedKeys(c.items)
+	}
+	return nil
+}
+
+// Collection returns a copy of a collection's metadata (nil if missing).
+func (s *Server) Collection(href string) *Collection {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.cols[href]
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.items = nil
+	return &cp
+}
+
+// WriteLog returns a copy of the logged writes.
+func (s *Server) WriteLog() []Write {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Write(nil), s.Writes...)
+}
+
+func (s *Server) put(col, name, data string) {
 	s.seq++
 	c := s.cols[col]
 	c.items[col+name] = item{data: data, etag: fmt.Sprintf(`"e%d"`, s.seq)}
@@ -142,7 +200,25 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	path := r.URL.Path
+	switch r.Method {
+	case "PROPFIND", "REPORT", http.MethodGet, http.MethodHead, http.MethodOptions:
+	default:
+		s.Writes = append(s.Writes, Write{Method: r.Method, Path: path, Header: r.Header.Clone(), Body: string(body)})
+	}
 	switch {
+	case r.Method == "PROPFIND" && strings.Contains(string(body), "current-user-privilege-set"):
+		priv := `<D:privilege><D:all/></D:privilege><D:privilege><D:bind/></D:privilege><D:privilege><D:write/></D:privilege>`
+		if s.ReadOnly {
+			priv = `<D:privilege><D:read/></D:privilege>`
+		}
+		s.multistatus(w, `<D:response><D:href>`+path+`</D:href><D:propstat><D:prop><D:current-user-privilege-set>`+priv+
+			`</D:current-user-privilege-set></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`, "")
+	case r.Method == "MKCALENDAR" || r.Method == "MKCOL":
+		s.mkcol(w, r.Method, path, body)
+	case r.Method == http.MethodPut:
+		s.putReq(w, r, path, string(body))
+	case r.Method == "PROPFIND" && r.Header.Get("Depth") == "0" && s.cols[path] != nil:
+		s.multistatus(w, s.colEntry(path, s.cols[path]), "")
 	case strings.HasPrefix(path, "/.well-known/"):
 		http.Redirect(w, r, "/dav/", http.StatusMovedPermanently)
 	case r.Method == "PROPFIND" && (path == "/dav/" || path == "/dav/principal/" || strings.HasPrefix(path, "/SOGo/dav/")):
@@ -187,28 +263,129 @@ func (s *Server) listHome(w http.ResponseWriter, home string) {
 	var b strings.Builder
 	b.WriteString(`<D:response><D:href>` + home + `</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`)
 	for _, href := range s.sortedCols() {
-		c := s.cols[href]
-		if !strings.HasPrefix(href, home) {
-			continue
+		if strings.HasPrefix(href, home) {
+			b.WriteString(s.colEntry(href, s.cols[href]))
 		}
-		rt := `<R:addressbook/>`
-		comps := ""
-		if c.Kind == "calendar" {
-			rt = `<C:calendar/>`
-			comps = "<C:supported-calendar-component-set>"
-			for _, comp := range c.Comps {
-				comps += `<C:comp name="` + comp + `"/>`
-			}
-			comps += "</C:supported-calendar-component-set>"
-		}
-		token := ""
-		if !s.NoSyncToken {
-			token = "<D:sync-token>" + strconv.Itoa(s.seq) + "</D:sync-token>"
-		}
-		fmt.Fprintf(&b, `<D:response><D:href>%s</D:href><D:propstat><D:prop><D:resourcetype><D:collection/>%s%s</D:resourcetype><D:displayname>%s</D:displayname>%s<CS:getctag>ctag-%d</CS:getctag>%s</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:calendar-color/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response>`,
-			href, rt, c.Extra, xmlText(c.Name), comps, c.ctag, token)
 	}
 	s.multistatus(w, b.String(), "")
+}
+
+func (s *Server) colEntry(href string, c *Collection) string {
+	rt := `<R:addressbook/>`
+	comps, desc := "", ""
+	if c.Kind == "calendar" {
+		rt = `<C:calendar/>`
+		comps = "<C:supported-calendar-component-set>"
+		for _, comp := range c.Comps {
+			comps += `<C:comp name="` + comp + `"/>`
+		}
+		comps += "</C:supported-calendar-component-set>"
+		if c.Desc != "" {
+			desc = "<C:calendar-description>" + xmlText(c.Desc) + "</C:calendar-description>"
+		}
+	} else if c.Desc != "" {
+		desc = "<R:addressbook-description>" + xmlText(c.Desc) + "</R:addressbook-description>"
+	}
+	token := ""
+	if !s.NoSyncToken {
+		token = "<D:sync-token>" + strconv.Itoa(s.seq) + "</D:sync-token>"
+	}
+	return fmt.Sprintf(`<D:response><D:href>%s</D:href><D:propstat><D:prop><D:resourcetype><D:collection/>%s%s</D:resourcetype><D:displayname>%s</D:displayname>%s%s<CS:getctag>ctag-%d</CS:getctag>%s</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat><D:propstat><D:prop><A:calendar-color/></D:prop><D:status>HTTP/1.1 404 Not Found</D:status></D:propstat></D:response>`,
+		href, rt, c.Extra, xmlText(c.Name), desc, comps, c.ctag, token)
+}
+
+type mkBody struct {
+	Set struct {
+		Prop struct {
+			ResourceType struct {
+				Inner string `xml:",innerxml"`
+			} `xml:"DAV: resourcetype"`
+			DisplayName string `xml:"DAV: displayname"`
+			CalDesc     string `xml:"urn:ietf:params:xml:ns:caldav calendar-description"`
+			CardDesc    string `xml:"urn:ietf:params:xml:ns:carddav addressbook-description"`
+			Comps       []struct {
+				Name string `xml:"name,attr"`
+			} `xml:"urn:ietf:params:xml:ns:caldav supported-calendar-component-set>comp"`
+		} `xml:"DAV: prop"`
+	} `xml:"DAV: set"`
+}
+
+// mkcol handles MKCALENDAR (RFC 4791) below /dav/cal/ and extended MKCOL
+// (RFC 5689) with an addressbook resourcetype below /dav/card/.
+func (s *Server) mkcol(w http.ResponseWriter, method, path string, body []byte) {
+	if s.ReadOnly {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.cols[path] != nil || !strings.HasSuffix(path, "/") {
+		http.Error(w, "exists", http.StatusMethodNotAllowed)
+		return
+	}
+	var mb mkBody
+	if err := xml.Unmarshal(body, &mb); err != nil {
+		http.Error(w, "bad xml", http.StatusBadRequest)
+		return
+	}
+	c := &Collection{Href: path, Name: mb.Set.Prop.DisplayName}
+	switch {
+	case method == "MKCALENDAR" && strings.HasPrefix(path, "/dav/cal/"):
+		c.Kind, c.Desc = "calendar", mb.Set.Prop.CalDesc
+		for _, x := range mb.Set.Prop.Comps {
+			c.Comps = append(c.Comps, x.Name)
+		}
+	case method == "MKCOL" && strings.HasPrefix(path, "/dav/card/") && strings.Contains(mb.Set.Prop.ResourceType.Inner, "addressbook"):
+		c.Kind, c.Desc = "addressbook", mb.Set.Prop.CardDesc
+	default:
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	c.items = map[string]item{}
+	s.cols[path] = c
+	w.WriteHeader(http.StatusCreated)
+}
+
+// putReq stores a member with If-None-Match / UID uniqueness checks.
+func (s *Server) putReq(w http.ResponseWriter, r *http.Request, path, data string) {
+	col := path[:strings.LastIndex(path, "/")+1]
+	c := s.cols[col]
+	switch {
+	case s.ReadOnly:
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	case s.PutFailures > 0:
+		s.PutFailures--
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	case c == nil:
+		http.Error(w, "no collection", http.StatusConflict)
+		return
+	}
+	if _, exists := c.items[path]; exists && r.Header.Get("If-None-Match") == "*" {
+		http.Error(w, "exists", http.StatusPreconditionFailed)
+		return
+	}
+	uid := ""
+	for _, l := range strings.Split(data, "\n") {
+		if strings.HasPrefix(l, "UID:") {
+			uid = strings.TrimSpace(l[4:])
+			break
+		}
+	}
+	for h, it := range c.items {
+		if h != path && uid != "" && strings.Contains(it.data, "UID:"+uid+"\r\n") {
+			if s.SOGo {
+				http.Error(w, "Event UID already in use.", http.StatusConflict)
+				return
+			}
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><C:no-uid-conflict><D:href>`+xmlText(h)+`</D:href></C:no-uid-conflict></D:error>`)
+			return
+		}
+	}
+	s.put(col, path[len(col):], data)
+	w.Header().Set("ETag", c.items[path].etag)
+	w.WriteHeader(http.StatusCreated)
 }
 
 func (s *Server) listCollection(w http.ResponseWriter, c *Collection) {

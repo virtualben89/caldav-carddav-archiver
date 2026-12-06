@@ -231,6 +231,9 @@ func (s *Store) PurgeAccount(ctx context.Context, actor string, id int64, confir
 				sql string
 				n   *int64
 			}{
+				// restore plans hold titles and UIDs of the archive: they go too
+				{`DELETE FROM restore_jobs WHERE source_account_id = $1`, nil},
+				{`DELETE FROM restore_job_items WHERE item_id IN (` + items + `)`, nil},
 				{`DELETE FROM item_deletions WHERE item_id IN (` + items + `)`, nil},
 				{`UPDATE items SET current_version_id = NULL WHERE collection_id IN (` + cols + `)`, nil},
 				{`DELETE FROM item_versions WHERE item_id IN (` + items + `)`, &res.Versions},

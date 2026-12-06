@@ -38,10 +38,13 @@
 {{if $d.Searched}}
 <p class="muted" role="status">{{if $d.Res.Capped}}{{.T "search.count_capped" $d.Res.Total}}{{else}}{{.TN "search.count" $d.Res.Total}}{{end}}{{if eq $d.Res.Mode "trgm"}} · {{.T "search.fuzzy"}}{{end}}</p>
 {{if $d.Res.Hits}}
+{{if .Admin}}<form id="restore-sel" method="get" action="/admin/restore/new"></form>{{end}}
 <ol class="results">
 {{range $d.Res.Hits}}
   <li class="result{{if .DeletedAt}} deleted{{end}}">
     <div class="result-head">
+      {{if $.Admin}}<span class="check"><input id="sel-{{.ItemID}}" form="restore-sel" name="item" type="checkbox" value="{{.ItemID}}">
+        <label for="sel-{{.ItemID}}" class="visually-hidden">{{$.T "restore.select"}}: {{or .Title ($.T "items.untitled")}}</label></span>{{end}}
       <a href="/archive/items/{{.ItemID}}{{if not .Current}}?v={{.VersionID}}{{end}}">{{if .TitleHL}}{{hl .TitleHL}}{{else}}{{or .Title (printf "(%s)" ($.T "items.untitled"))}}{{end}}</a>
       <span class="badge kind-{{.Kind}}">{{$.T (printf "kind.%s" .Kind)}}</span>
       {{if .DeletedAt}}<span class="badge st-failed">{{$.T "items.deleted"}}</span>{{end}}
@@ -53,6 +56,7 @@
   </li>
 {{end}}
 </ol>
+{{if .Admin}}<p><button class="btn" type="submit" form="restore-sel">{{.T "restore.selected"}}</button> <span class="hint">{{.T "restore.selected_hint"}}</span></p>{{end}}
 <nav class="pager" aria-label="{{.T "items.pages"}}">
   {{if $d.PrevURL}}<a href="{{$d.PrevURL}}" rel="prev">‹ {{.T "items.prev"}}</a>{{end}}
   <span>{{.T "items.page" $d.Page $d.Pages}}</span>

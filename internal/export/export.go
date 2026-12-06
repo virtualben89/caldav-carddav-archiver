@@ -254,6 +254,12 @@ func SafeName(s string) string {
 // for case-insensitive file systems).
 type names map[string]bool
 
+// Names is the same allocator for other packages (restore resource names).
+type Names = names
+
+// Unique returns base+ext, or base-N+ext if taken (case-insensitive).
+func (n names) Unique(base, ext string) string { return n.unique(base, ext) }
+
 func (n names) unique(base, ext string) string {
 	cand := base + ext
 	for i := 2; n[strings.ToLower(cand)]; i++ {

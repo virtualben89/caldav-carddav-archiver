@@ -1,0 +1,55 @@
+{{define "content"}}{{$d := .Data}}{{$s := $d.Source}}
+<nav aria-label="{{.T "nav.breadcrumb"}}" class="crumbs"><a href="/admin/restore">{{.T "restore.jobs_title"}}</a> › <span aria-current="page">{{.T "restore.title"}}</span></nav>
+<h1>{{.T "restore.title"}}</h1>
+<p class="muted">{{.T "restore.intro"}}</p>
+
+<section class="card" aria-labelledby="src-h">
+  <h2 id="src-h">{{.T "restore.source"}}</h2>
+  <dl class="facts">
+    <div><dt>{{.T "restore.source_kind"}}</dt><dd>{{.T (printf "restore.src_%s" $s.Kind)}}{{if eq $s.Kind "items"}} ({{len $s.ItemIDs}}){{end}}</dd></div>
+    <div><dt>{{.T "restore.from"}}</dt><dd class="wrap-any">{{$s.Label}}</dd></div>
+    <div><dt>{{.T "restore.collection_kind"}}</dt><dd>{{.T (printf "kind.%s" $s.CollectionKind)}}</dd></div>
+    {{with $s.Version}}<div><dt>{{$.T "items.fetched"}}</dt><dd>{{$.Time .FetchedAt}}</dd></div>{{end}}
+  </dl>
+</section>
+
+<form method="post" action="/admin/restore/preview" class="stack card">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  {{if $d.In.CollectionID}}<input type="hidden" name="collection" value="{{$d.In.CollectionID}}">{{end}}
+  {{range $s.ItemIDs}}<input type="hidden" name="item" value="{{.}}">{{end}}
+  {{if $d.In.VersionID}}<input type="hidden" name="version" value="{{$d.In.VersionID}}">{{end}}
+
+  {{if ne $s.Kind "version"}}
+  <label for="at">{{.T "restore.at"}}</label>
+  <input id="at" name="at" type="datetime-local" value="{{$d.In.At}}" max="{{$d.Now}}" aria-describedby="at-hint">
+  <p id="at-hint" class="hint">{{.T "restore.at_hint" $d.Zone}}{{with $s.Cutoff}} {{$.T "restore.earliest"}} {{$.Time .}}{{end}}</p>
+  {{end}}
+  {{if eq $s.Kind "collection"}}
+  <div class="check"><input id="include_deleted" name="include_deleted" type="checkbox" value="1"{{if $d.In.IncludeDeleted}} checked{{end}}>
+    <label for="include_deleted">{{.T "restore.include_deleted"}}</label></div>
+  {{end}}
+
+  <label for="target">{{.T "restore.target"}}</label>
+  <select id="target" name="target" aria-describedby="target-hint">
+    {{range $d.Targets}}<option value="{{.ID}}"{{if eq .ID $d.In.Target}} selected{{end}}>{{.Email}} – {{if .RestoreMode}}{{$.T (printf "restore.mode_%s" .RestoreMode)}}{{if .RestoreTestError}} ({{$.T "restore.test_failed_short"}}){{end}}{{else}}{{$.T "restore.no_credential"}}{{end}}</option>{{end}}
+  </select>
+  <p id="target-hint" class="hint">{{.T "restore.target_hint"}}</p>
+
+  <label for="name">{{.T "restore.name"}}</label>
+  <input id="name" name="name" maxlength="200" required value="{{$d.In.Name}}" aria-describedby="name-hint">
+  <p id="name-hint" class="hint">{{.T "restore.name_hint"}}</p>
+
+  <fieldset class="opts">
+    <legend>{{.T "restore.options"}}</legend>
+    {{if eq $s.CollectionKind "calendar"}}
+    <div class="check"><input id="strip" name="strip" type="checkbox" value="1"{{if $d.In.Strip}} checked{{end}} aria-describedby="strip-hint">
+      <label for="strip">{{.T "restore.strip"}}</label></div>
+    <p id="strip-hint" class="hint">{{.T "restore.strip_hint"}}</p>
+    {{else}}<input type="hidden" name="strip" value="1">{{end}}
+    <div class="check"><input id="new_uids" name="new_uids" type="checkbox" value="1"{{if $d.In.NewUIDs}} checked{{end}} aria-describedby="uids-hint">
+      <label for="new_uids">{{.T "restore.new_uids"}}</label></div>
+    <p id="uids-hint" class="hint">{{.T "restore.new_uids_hint"}}</p>
+  </fieldset>
+  <div><button class="btn primary" type="submit">{{.T "restore.preview"}}</button></div>
+</form>
+{{end}}

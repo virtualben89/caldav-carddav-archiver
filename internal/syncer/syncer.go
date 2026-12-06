@@ -90,6 +90,18 @@ func (s *Syncer) serverSem(id int64) chan struct{} {
 	return s.sems[id]
 }
 
+// ServerSlot waits for one of the per-server slots shared with syncs (used
+// by restore jobs) and returns its release function.
+func (s *Syncer) ServerSlot(ctx context.Context, serverID int64) (func(), error) {
+	sem := s.serverSem(serverID)
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // SyncAccount archives one account. actor ("cli", "scheduler") goes into the
 // audit log. It returns ErrBusy if the account is being synced elsewhere
 // (another goroutine or process). A returned Summary with status "failed"

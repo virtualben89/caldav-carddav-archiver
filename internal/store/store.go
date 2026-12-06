@@ -107,8 +107,23 @@ type Account struct {
 	Failures      int    // consecutive failed runs
 	RetentionDays int    // 0 = global default
 
-	secretEnc   []byte
-	secretKeyID string
+	RestoreMode     string // "" = no restore credential, app_password or service_account
+	RestoreUsername string
+
+	secretEnc, restoreEnc     []byte
+	secretKeyID, restoreKeyID string
+}
+
+// RestoreSecret decrypts the restore (write) secret of an app_password restore credential.
+func (a *Account) RestoreSecret(box *secrets.Box) (string, error) {
+	if a.restoreEnc == nil {
+		return "", fmt.Errorf("account %d has no restore secret", a.ID)
+	}
+	pt, err := box.Decrypt(a.restoreEnc, a.restoreKeyID, secrets.AccountAAD(a.ID, "restore_secret"))
+	if err != nil {
+		return "", fmt.Errorf("account %d restore secret: %w", a.ID, err)
+	}
+	return string(pt), nil
 }
 
 // UsesServerCredential reports whether the account logs in with the
@@ -256,13 +271,15 @@ func mapCheck(err error) error {
 
 const accountCols = `id, server_id, email, display_name, auth_mode, username, coalesce(principal_url,''),
 	coalesce(extract(epoch FROM sync_interval)::bigint, 0), enabled, last_sync_at, coalesce(last_status,''),
-	coalesce(last_error,''), coalesce(remote_id,''), import_source, consecutive_failures, coalesce(retention_days,0), secret_enc, secret_key_id`
+	coalesce(last_error,''), coalesce(remote_id,''), import_source, consecutive_failures, coalesce(retention_days,0), secret_enc, secret_key_id,
+	coalesce(restore_mode,''), coalesce(restore_username,''), restore_secret_enc, coalesce(restore_secret_key_id,'')`
 
 func scanAccount(row pgx.Row) (Account, error) {
 	var a Account
 	var secs int64
 	err := row.Scan(&a.ID, &a.ServerID, &a.Email, &a.DisplayName, &a.AuthMode, &a.Username, &a.PrincipalURL,
-		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError, &a.RemoteID, &a.ImportSource, &a.Failures, &a.RetentionDays, &a.secretEnc, &a.secretKeyID)
+		&secs, &a.Enabled, &a.LastSyncAt, &a.LastStatus, &a.LastError, &a.RemoteID, &a.ImportSource, &a.Failures, &a.RetentionDays, &a.secretEnc, &a.secretKeyID,
+		&a.RestoreMode, &a.RestoreUsername, &a.restoreEnc, &a.restoreKeyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, ErrNotFound
 	}

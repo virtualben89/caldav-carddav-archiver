@@ -40,6 +40,10 @@ commands:
   sync --account ID | --all   sync now and print a summary
   export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-
                               write an account or collection as ZIP
+  restore --collection ID | --items ID,ID | --version ID [flags]
+                              restore archived data into a new collection on the server
+  restore status|cancel --job N
+                              show or cancel a restore job
   user create-admin|list|reset-password|reset-2fa|disable|enable
                               manage web UI users (bootstrap and recovery)
   rotate-key                  re-encrypt secrets from ARCHIVER_MASTER_KEY_OLD to ARCHIVER_MASTER_KEY
@@ -91,6 +95,8 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return cmdSync(ctx, args)
 	case "export":
 		return cmdExport(ctx, args)
+	case "restore":
+		return cmdRestore(ctx, args)
 	case "rotate-key":
 		return cmdRotateKey(ctx, args)
 	case "user":
@@ -152,7 +158,8 @@ func serve(ctx context.Context) error {
 				return err
 			},
 		}
-		opts.Store, opts.Box, opts.Syncer, opts.Scheduler = a.st, a.box, sy, sched
+		eng := a.restorer(sy)
+		opts.Store, opts.Box, opts.Syncer, opts.Scheduler, opts.Restore = a.st, a.box, sy, sched, eng
 		cat, err := i18n.Load()
 		if err != nil {
 			return err
@@ -160,10 +167,11 @@ func serve(ctx context.Context) error {
 		disp := &notify.Dispatcher{Store: a.st, Box: a.box, Catalog: cat, Instance: a.cfg.InstanceName, BaseURL: a.cfg.BaseURL, Logger: a.log}
 		jb := &jobs.Jobs{Store: a.st, Box: a.box, Logger: a.log, UserAgent: "caldav-carddav-archiver/" + version}
 		var wg sync.WaitGroup
-		wg.Add(3)
+		wg.Add(4)
 		go func() { defer wg.Done(); sched.Run(ctx) }()
 		go func() { defer wg.Done(); disp.Run(ctx) }()
 		go func() { defer wg.Done(); jb.Run(ctx) }()
+		go func() { defer wg.Done(); eng.Worker(ctx) }()
 		go func() { wg.Wait(); close(done) }()
 		a.log.Info("scheduler started", "interval", a.cfg.SyncInterval.String(), "concurrency", a.cfg.SyncConcurrency)
 	}

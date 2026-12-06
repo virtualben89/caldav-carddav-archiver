@@ -23,6 +23,7 @@ import (
 	"github.com/virtualben89/caldav-carddav-archiver/internal/db"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/export"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/metrics"
+	"github.com/virtualben89/caldav-carddav-archiver/internal/restore"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/secrets"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/store"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/syncer"
@@ -109,6 +110,19 @@ func (a *app) syncer() *syncer.Syncer {
 		MaxResourceBytes:   a.cfg.DAVMaxResourceBytes,
 		UserAgent:          "caldav-carddav-archiver/" + version,
 		Logger:             a.log,
+	})
+}
+
+func (a *app) restorer(sy *syncer.Syncer) *restore.Engine {
+	return restore.New(a.st, a.box, sy.ServerSlot, restore.Options{
+		Concurrency:      a.cfg.RestoreConcurrency,
+		Prefix:           a.cfg.RestorePrefix,
+		Instance:         a.cfg.InstanceName,
+		UserAgent:        "caldav-carddav-archiver/" + version,
+		MaxResponseBytes: a.cfg.DAVMaxResponseBytes,
+		MaxResourceBytes: a.cfg.DAVMaxResourceBytes,
+		Location:         a.cfg.Location,
+		Logger:           a.log,
 	})
 }
 
