@@ -39,7 +39,7 @@
   <input id="name" name="name" maxlength="200" required value="{{$d.In.Name}}" aria-describedby="name-hint">
   <p id="name-hint" class="hint">{{.T "restore.name_hint"}}</p>
 
-  <fieldset>
+  <fieldset class="opts">
     <legend>{{.T "restore.options"}}</legend>
     {{if eq $s.CollectionKind "calendar"}}
     <div class="check"><input id="strip" name="strip" type="checkbox" value="1"{{if $d.In.Strip}} checked{{end}} aria-describedby="strip-hint">

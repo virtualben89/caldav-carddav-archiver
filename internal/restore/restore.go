@@ -376,9 +376,9 @@ func hrefBase(href string) string {
 	return b
 }
 
-// DefaultName is "<prefix><YYYY-MM-DD HHMM> <original name>" in the configured zone.
+// DefaultName is "<prefix><YYYY-MM-DD HH-MM> <original name>" in the configured zone.
 func (e *Engine) DefaultName(orig string, now time.Time) string {
-	n := e.opts.Prefix + now.In(e.opts.Location).Format("2006-01-02 1504")
+	n := e.opts.Prefix + now.In(e.opts.Location).Format("2006-01-02 15-04")
 	if orig = strings.TrimSpace(orig); orig != "" {
 		n += " " + orig
 	}

@@ -108,7 +108,7 @@ func TestSegmentAndNames(t *testing.T) {
 		}
 	}
 	e := New(nil, nil, nil, Options{Location: time.FixedZone("CET", 3600)})
-	if got := e.DefaultName("Work", time.Date(2026, 12, 6, 9, 12, 0, 0, time.UTC)); got != "Restored-2026-12-06 1012 Work" {
+	if got := e.DefaultName("Work", time.Date(2026, 12, 6, 9, 12, 0, 0, time.UTC)); got != "Restored-2026-12-06 10-12 Work" {
 		t.Fatal(got)
 	}
 	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(NewUID()) {

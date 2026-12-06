@@ -34,6 +34,8 @@ code.hash { user-select: all; overflow-wrap: anywhere; }
 code { background: var(--code-bg); padding: .05rem .3rem; border-radius: 4px; }
 .wrap { max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
 .wrap-any { overflow-wrap: anywhere; }
+fieldset.opts { min-width: 0; }
+fieldset.opts legend { padding: 0; font-weight: 550; margin-top: .45rem; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: -999px; top: .5rem; background: var(--surface); padding: .5rem 1rem; z-index: 10; }
 .skip:focus { left: .5rem; }

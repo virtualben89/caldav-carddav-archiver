@@ -10,14 +10,14 @@
     <div><dt>{{.T "restore.at"}}</dt><dd>{{if $j.PointInTime}}{{.Time $j.PointInTime}}{{else}}{{.T "restore.src_version"}}{{end}}</dd></div>
     <div><dt>{{.T "restore.target"}}</dt><dd>{{$p.Target.Email}} ({{$p.TargetServer}})</dd></div>
     <div><dt>{{.T "restore.name"}}</dt><dd>{{$j.CollectionName}}</dd></div>
-    <div><dt>{{.T "restore.items"}}</dt><dd>{{.TN "restore.n_items" (len $p.Items)}}{{range $k, $n := $p.Kinds}} · {{$.T (printf "kind.%s" $k)}} {{$n}}{{end}}</dd></div>
+    <div><dt>{{.T "restore.items"}}</dt><dd>{{.TN "restore.n_items" (len $p.Items)}}{{with .KindCounts $p.Kinds}} ({{.}}){{end}}</dd></div>
     <div><dt>{{.T "restore.deleted_items"}}</dt><dd>{{$p.Deleted}}</dd></div>
     <div><dt>{{.T "restore.size"}}</dt><dd>{{$p.Bytes}} B</dd></div>
   </dl>
   <ul class="plain">
-    <li>{{if $j.NewUIDs}}{{.T "restore.uids_all_new"}}{{else}}{{.TN "restore.uids_dup" $p.DupUIDs}}{{end}}</li>
-    {{if eq $j.CollectionKind "calendar"}}<li>{{if $j.StripScheduling}}{{.TN "restore.sched_stripped" $p.Scheduling}}{{else}}{{.TN "restore.sched_kept" $p.Scheduling}}{{end}}</li>{{end}}
-    <li>{{.T "restore.guarantee"}}</li>
+    {{if $j.NewUIDs}}<li>{{.T "restore.uids_all_new"}}</li>{{else if $p.DupUIDs}}<li>{{.TN "restore.uids_dup" $p.DupUIDs}}</li>{{end}}
+    {{if and (eq $j.CollectionKind "calendar") $p.Scheduling}}<li>{{if $j.StripScheduling}}{{.TN "restore.sched_stripped" $p.Scheduling}}{{else}}{{.TN "restore.sched_kept" $p.Scheduling}}{{end}}</li>{{end}}
+    <li>{{.T "restore.guarantee"}} <span class="muted small">{{.T "restore.guarantee_tech"}}</span></li>
   </ul>
 </section>
 

@@ -47,6 +47,22 @@ func TestTimestampHelpers(t *testing.T) {
 	}
 }
 
+func TestActorAndKindLabels(t *testing.T) {
+	s := newTestServer(t, Options{})
+	de := &Page{Lang: "de", s: s}
+	for in, want := range map[string]string{"user:1:admin": "admin", "cli": "CLI", "scheduler": "System", "restore": "System"} {
+		if got := de.ActorLabel(in); got != want {
+			t.Errorf("ActorLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := de.KindCounts(map[string]int{"event": 3, "todo": 1}); got != "3 Termine, 1 Aufgabe" {
+		t.Errorf("de: %q", got)
+	}
+	if got := (&Page{Lang: "en", s: s}).KindCounts(map[string]int{"event": 4}); got != "4 events" {
+		t.Errorf("en: %q", got)
+	}
+}
+
 func TestMarkupInvariants(t *testing.T) {
 	s := newTestServer(t, Options{})
 	admin := &store.User{ID: 1, Username: "admin", Role: "admin", TOTPEnabled: true}
