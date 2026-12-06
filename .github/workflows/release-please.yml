@@ -32,7 +32,7 @@ jobs:
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # upload the SBOM to the release
       packages: write
       id-token: write # cosign keyless signing
     env:
@@ -76,3 +76,17 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "${IMAGE}@${DIGEST}"
+      # The SBOM and provenance are attached to the image as buildx
+      # attestations (sbom: true, provenance: mode=max above); the same SPDX
+      # documents also go to the GitHub release.
+      - name: Attach SBOM to the release
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for p in amd64 arm64; do
+            docker buildx imagetools inspect "${IMAGE}@${DIGEST}" \
+              --format "{{ json (index .SBOM \"linux/${p}\").SPDX }}" > "caldav-carddav-archiver-${VERSION}-linux-${p}.spdx.json"
+          done
+          gh release upload "$TAG" caldav-carddav-archiver-"${VERSION}"-linux-*.spdx.json --repo "$GITHUB_REPOSITORY" --clobber

@@ -18,6 +18,15 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "chore(deps)"
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      compose-deps:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
   - package-ecosystem: github-actions
     directory: /
     schedule:
