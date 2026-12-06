@@ -11,9 +11,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/dbtest"
 	"github.com/virtualben89/caldav-carddav-archiver/internal/i18n"
@@ -111,4 +113,64 @@ func TestDispatcherRetryAndLog(t *testing.T) {
 	if log, _ = st.Deliveries(ctx, id, 10); len(log) != 1 {
 		t.Fatalf("pruned log %d", len(log))
 	}
+}
+
+// TestDispatcherSlowChannel: a channel whose server hangs must not delay
+// deliveries to other channels.
+func TestDispatcherSlowChannel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := &store.Store{Pool: dbtest.Pool(t)}
+	box, _ := secrets.New(bytes.Repeat([]byte{5}, 32))
+	cat, _ := i18n.Load()
+
+	release := make(chan struct{})
+	var slowCalls atomic.Int32
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slowCalls.Add(1)
+		select { // hangs until the test is done (the sender's timeout is longer)
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	fastGot := make(chan string, 10)
+	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		fastGot <- string(b)
+	}))
+	defer fast.Close()
+	for name, u := range map[string]string{"slow": slow.URL, "fast": fast.URL} {
+		if _, err := st.CreateChannel(ctx, "test", box, store.Channel{Name: name, Kind: "webhook", Enabled: true, MinSeverity: "info",
+			Events: store.EventKinds, Config: store.ChannelConfig{URL: u}}, store.ChannelSecrets{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit := func(n int) {
+		if _, err := st.Emit(ctx, store.Event{Kind: store.EvRetention, Severity: "info",
+			Params: map[string]any{"account_id": n, "email": "x@example.com", "versions": n, "items": 0}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &Dispatcher{Store: st, Box: box, Catalog: cat, Instance: "Test", Logger: slog.New(slog.DiscardHandler), Tick: 50 * time.Millisecond}
+	done := make(chan struct{})
+	go func() { d.Run(ctx); close(done) }()
+
+	for n := 1; n <= 3; n++ { // the slow channel is stuck on its first delivery the whole time
+		emit(n)
+		select {
+		case body := <-fastGot:
+			if !strings.Contains(body, `"account_id":`+strconv.Itoa(n)) {
+				t.Fatalf("event %d: %s", n, body)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("event %d not delivered to the fast channel while the slow one hangs", n)
+		}
+	}
+	if slowCalls.Load() != 1 {
+		t.Fatalf("slow channel: %d concurrent calls (one worker per channel expected)", slowCalls.Load())
+	}
+	cancel()
+	<-done
 }

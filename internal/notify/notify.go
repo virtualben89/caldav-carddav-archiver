@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/virtualben89/caldav-carddav-archiver/internal/i18n"
@@ -108,7 +109,21 @@ type Dispatcher struct {
 	Logger   *slog.Logger
 	Tick     time.Duration // poll interval, default 5s
 	Keep     int           // finished deliveries kept per channel, default 100
+	Workers  int           // channels delivered to at the same time, default 8
+
+	once sync.Once
+	mu   sync.Mutex
+	busy map[int64]bool // channels with a running worker
+	sem  chan struct{}
+	wg   sync.WaitGroup
 }
+
+// A worker run sends at most perChannel deliveries; with the one-minute
+// send timeout that stays within the lease.
+const (
+	perChannel = 4
+	lease      = 5 * time.Minute
+)
 
 // MaxAttempts per delivery; Backoff(n) is the wait after the n-th failure.
 const MaxAttempts = 5
@@ -122,7 +137,9 @@ func Backoff(n int) time.Duration {
 	return d
 }
 
-// Run delivers until ctx is canceled.
+// Run delivers until ctx is canceled. Every channel is served by its own
+// worker (at most Workers at a time), so a slow or hanging channel never
+// delays the others: the next tick only skips the busy channel.
 func (d *Dispatcher) Run(ctx context.Context) {
 	if d.Tick <= 0 {
 		d.Tick = 5 * time.Second
@@ -132,9 +149,10 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	}
 	t := time.NewTicker(d.Tick)
 	defer t.Stop()
+	defer d.wg.Wait() // in-flight deliveries record their result
 	lastPrune := time.Time{}
 	for {
-		if err := d.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		if err := d.dispatch(ctx, false); err != nil && ctx.Err() == nil {
 			d.Logger.Error("notification dispatch failed", "err", err)
 		}
 		if time.Since(lastPrune) > time.Hour {
@@ -151,9 +169,26 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce sends the deliveries due now.
-func (d *Dispatcher) RunOnce(ctx context.Context) error {
-	ds, err := d.Store.ClaimDeliveries(ctx, 20, 5*time.Minute)
+// RunOnce sends the deliveries due now and waits until they are done.
+func (d *Dispatcher) RunOnce(ctx context.Context) error { return d.dispatch(ctx, true) }
+
+// dispatch claims due deliveries of idle channels and starts one worker per
+// channel; a channel's deliveries are sent in order.
+func (d *Dispatcher) dispatch(ctx context.Context, wait bool) error {
+	d.once.Do(func() {
+		d.busy = map[int64]bool{}
+		if d.Workers <= 0 {
+			d.Workers = 8
+		}
+		d.sem = make(chan struct{}, d.Workers)
+	})
+	d.mu.Lock()
+	skip := make([]int64, 0, len(d.busy))
+	for id := range d.busy {
+		skip = append(skip, id)
+	}
+	d.mu.Unlock()
+	ds, err := d.Store.ClaimDeliveries(ctx, perChannel, lease, skip)
 	if err != nil || len(ds) == 0 {
 		return err
 	}
@@ -161,17 +196,43 @@ func (d *Dispatcher) RunOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	chans := map[int64]*store.Channel{}
+	var order []int64
+	byChan := map[int64][]store.Delivery{}
 	for _, del := range ds {
-		ch, ok := chans[del.ChannelID]
-		if !ok {
-			c, err := d.Store.GetChannel(ctx, del.ChannelID)
-			if err != nil {
-				return err
-			}
-			ch, chans[del.ChannelID] = &c, &c
+		if byChan[del.ChannelID] == nil {
+			order = append(order, del.ChannelID)
 		}
-		err := d.deliver(ctx, ch, lang, del)
+		byChan[del.ChannelID] = append(byChan[del.ChannelID], del)
+	}
+	for _, id := range order {
+		ch, err := d.Store.GetChannel(ctx, id)
+		if err != nil {
+			return err // the claimed rows are retried when their lease ends
+		}
+		d.mu.Lock()
+		d.busy[id] = true
+		d.mu.Unlock()
+		d.wg.Add(1)
+		go d.work(ctx, ch, lang, byChan[id])
+	}
+	if wait {
+		d.wg.Wait()
+	}
+	return nil
+}
+
+// work sends one channel's deliveries in order and records each result.
+func (d *Dispatcher) work(ctx context.Context, ch store.Channel, lang string, dels []store.Delivery) {
+	defer d.wg.Done()
+	defer func() { d.mu.Lock(); delete(d.busy, ch.ID); d.mu.Unlock() }()
+	select {
+	case d.sem <- struct{}{}:
+		defer func() { <-d.sem }()
+	case <-ctx.Done():
+		return // leases expire; the next start retries
+	}
+	for _, del := range dels {
+		err := d.deliver(ctx, &ch, lang, del)
 		var retry *time.Time
 		result := "sent"
 		if err != nil {
@@ -189,10 +250,9 @@ func (d *Dispatcher) RunOnce(ctx context.Context) error {
 			msg = err.Error()
 		}
 		if ferr := d.Store.FinishDelivery(context.WithoutCancel(ctx), del.ID, err == nil, msg, retry); ferr != nil {
-			return ferr
+			d.Logger.Error("recording notification delivery failed", "channel", ch.ID, "err", ferr)
 		}
 	}
-	return nil
 }
 
 func (d *Dispatcher) deliver(ctx context.Context, ch *store.Channel, lang string, del store.Delivery) error {
