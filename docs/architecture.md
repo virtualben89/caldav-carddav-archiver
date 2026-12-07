@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"); M5 adds scheduling polish, safety-guard overrides, notifications, metrics, retention, purge and the audit log UI (see "Implemented in M5"); M6 adds restore (see "Implemented in M6" and [restore.md](restore.md)).
+Status: M1 implements the database, credential encryption, DAV client, sync engine, a basic scheduler and the CLI (see "Implemented in M1"); M2 adds the web UI with authentication, sessions, RBAC and the archive browser (see "Implemented in M2"); M3 adds search and export (see "Implemented in M3"); M4 adds provider account listing (Mailcow, Stalwart), the import wizard and the server-level service account (see "Implemented in M4"); M5 adds scheduling polish, safety-guard overrides, notifications, metrics, retention, purge and the audit log UI (see "Implemented in M5"); M6 adds restore (see "Implemented in M6" and [restore.md](restore.md)); M7 hardens and completes it (see "Implemented in M7").
 
 ## Decisions
 
@@ -200,7 +200,7 @@ The syncer needed no logic change: `MarkItemsDeleted` opens an interval in the s
 - Full text over the generated `item_versions.search` (`simple` + `archive_fold`). A query of plain words (letters/digits only) becomes `to_tsquery('simple', archive_fold('w1 & w2 & w3:*'))` (prefix on the last word); everything else goes through `websearch_to_tsquery` (phrases, `OR`, `-x`). User text is always a bind parameter; the SQL text is assembled from constants only, and the `to_tsquery` input cannot carry operators because terms are restricted to letters/digits.
 - Ranking `ts_rank_cd`, ties by the matched version's `fetched_at` (newest first), then item id.
 - Scope "current" joins the current version; scope "all" joins every version and keeps per item the best-ranked (then newest) version with `DISTINCT ON`; the hit links to that version and shows "matched in version N of M".
-- Date range `[from, to + 1 day)` in `ARCHIVER_TIMEZONE`: an event/task matches if `coalesce(dtstart, due) < to` and `coalesce(dtend, due, dtstart) >= from`; contacts are never date-filtered (the UI says so). Recurrences are not expanded (only the stored DTSTART/DTEND count).
+- Date range `[from, to + 1 day)` in `ARCHIVER_TIMEZONE`: an event/task matches if `coalesce(dtstart, due) < to` and `coalesce(dtend, due, dtstart) >= from`; contacts are never date-filtered (the UI says so). Since M7 any occurrence of a recurring event counts (see "Implemented in M7").
 - Trigram fallback: only if FTS found nothing, the query consists of plain words (explicit phrase/OR/exclusion syntax is respected, not loosened) and at least one word has ≥ 3 runes. Each such word must appear as a substring (`LIKE`) or similar word (`<%`, `word_similarity` ≥ 0.6) in `archive_trgm_doc(…)`; ranking by `word_similarity`. Without `pg_trgm` (`to_regclass('item_versions_trgm_idx')` is NULL) the fallback is off and `serve` logs one INFO line at startup.
 - Snippets: `ts_headline('archive_hl', …)` with Unicode private-use sentinels as `StartSel`/`StopSel`, computed only for the 25 rows of the current page (outer query over the limited CTE). The web layer HTML-escapes the whole snippet and only then turns the sentinels into balanced `<mark>` elements.
 - Limits: query ≤ 256 characters (422 otherwise), read-only transaction with `statement_timeout` 5 s (localized 503 message on timeout), page size 25, counting stops at 1001 ("1000+"), pages beyond 40 are clamped.
@@ -316,6 +316,30 @@ Source references are `ON DELETE SET NULL`; `account purge` deletes the jobs of 
 
 Admin routes `/admin/restore` (list, filters), `/admin/restore/new` (GET form; checkboxes submit `item=` via a GET form outside the tables), `POST /admin/restore/preview`, `POST /admin/restore/start`, `/admin/restore/{id}` (+ `/progress` htmx fragment polling every 3 s with a plain refresh link, `POST …/cancel`), `POST /admin/accounts/{id}/restore-credential|restore-test`. Restored collections show "restored by job #N" (`CollectionView.RestoredBy`, matched on target account + href). Notifications `restore_finished` (info/warning) and `restore_failed` (error), audit `restore.create|start|cancel|finish`, `account.restore_credential|restore_test`, metrics see restore.md. Config: `ARCHIVER_RESTORE_CONCURRENCY` (default 2), `ARCHIVER_RESTORE_PREFIX` (default `Restored-`).
 
+## Implemented in M7
+
+Hardening, performance and open items. Security review: [security-review.md](security-review.md); measurements: [performance.md](performance.md).
+
+### Schema (migrations 0007–0011)
+
+| Migration | Object | Purpose |
+|---|---|---|
+| `0007_login_throttle` | `login_failures (key, at)` | login throttle shared by all instances (keys `ip:…`, `u:…`, `2fa:…`, `pw:…`, `enroll:…`); sliding 15 min window evaluated with the database clock, old rows removed by the session cleanup loop |
+| `0008_restore_split` | `restore_jobs.splits` jsonb | extra calendars per refused component (component, name, segment, href, attempted) |
+| `0009_occurrences` | `item_versions.occ` tstzmultirange + GiST | occurrences of events/tasks for the date filter; existing rows get the old single-range semantics, then a one-time background re-extraction (`extract_version`) |
+| `0010_collection_stats` | `collection_stats` + statement-level triggers | item/deleted/version counts per collection, maintained in the writing transaction |
+| `0011_metric_totals` | `metric_totals (name, labels, value)` | persistent metric counters, backfilled from existing data |
+
+### Decisions
+
+- **Counters** (dashboard, account and collection pages, `/metrics`): maintained per collection by triggers with transition tables rather than a cached aggregate with a TTL. Triggers are exact at all times (no stale dashboard after a sync), cover every writer without touching its code (sync, retention, purge, re-extraction), and aggregate per statement, so a purge of 600k versions costs one stats update per collection. A correctness test compares them with real counts after every kind of write.
+- **Recurrence**: occurrences are expanded at extraction time in Go and stored as a multirange; the filter is a single indexable `occ && tstzrange(from, to)`. Expanding at query time would have to evaluate every recurring candidate visible to the viewer for every search and break SQL paging/counting. Bounds: 1000 occurrences and 10 years after max(DTSTART, extraction time); a series cut by the bounds continues as an open span (matches every range after its last expanded occurrence, up to UNTIL), unsupported rules (BYWEEKNO, SECONDLY, large BYHOUR×BYMINUTE sets) match every range from DTSTART on. Storage: an open-ended weekly series takes ~9 KB per version (TOAST-compressed).
+- **Time zones**: TZID → IANA name; else the object's own VTIMEZONE (observance onsets from DTSTART/RRULE/RDATE, cached per year); else a Windows zone name via CLDR `windowsZones.xml` (release-49, territory 001, generated by `internal/extract/gen_windowszones.go`, Unicode License v3); else a path ending in an IANA name; else UTC. All-day dates and floating times stay UTC as before.
+- **Metrics persistence**: increments of persistent counters go straight to the database (also from CLI processes); `/metrics` reads them with the other DB values (30 s cache). Process-local: login failures, sync duration histogram, scheduler and pool gauges.
+- **Notifications**: one worker per channel, at most 8 channels at a time, at most 4 claimed deliveries per channel and run (within the 5 min lease), busy channels skipped by the next tick.
+- **Restore split**: see [restore.md](restore.md#providers).
+- **Routes**: registered from one table (`routeTable`); `TestRouteMatrix` enforces a classification for every entry.
+
 ## Testing
 
 Unit tests (parser, versioning, hashing, RBAC, crypto). CI integration tests with Postgres and a Stalwart container as real CalDAV/CardDAV peer and management API; Mailcow API mocked.
@@ -332,6 +356,8 @@ M5: unit tests for jitter/backoff, metrics exposition (parsed), notification tex
 
 M6: unit tests for UID rewriting (recurrence overrides, folded UID lines, VALARM untouched, vCard, LF input), scheduling stripping (quoted parameters with `;`/`:`, refolding at 75 octets, UTF-8 boundaries, idempotence), segment and display-name sanitizing, and the exact writer requests against `davtest` (MKCALENDAR/extended MKCOL bodies, `If-None-Match`, content types, refused segments/names/foreign collections, adopt marker, SOGo-style 409, privileges). Integration (`davtest` + Postgres): point-in-time collection restore with a modified and a deleted item, address book selection with the UID fallback (incl. the SOGo mock path), resume after a simulated crash (adopted collection, 412 accepted, no duplicate PUTs), cancel before/while running, 5xx retries, new UIDs for a single version, read-only target, restore into another account, the web flow (preview, CSRF, job page, filters, secrets never rendered), the RBAC matrix for every new route, and the upgrade from v0.6.0 data. Against Stalwart: calendar at `T` read back and compared with the archived versions, original untouched (members and ETags), attendee receives no invitation, address book, single version, duplicate-UID fallback, other account via service account, missing permissions → failed with nothing created, badge after the next sync.
 
+M7: the route matrix over all routes (classification, anonymous, non-admin, CSRF incl. cross-site), fuzz targets for all parsers and decoders (seed corpora and found inputs run as tests), throttle shared between two server instances, slow-vs-fast notification channel, persistent metrics across a fresh server, restore-credential CLI (no secret flag, audit), split restore in both server modes plus resume, Outlook/custom VTIMEZONE and RRULE/EXDATE/RDATE/override fixtures, the recurrence date filter end to end, re-extraction, counter correctness through all writers, the env table in both READMEs against `config.go`, and an opt-in performance harness (`-tags 'integration perf'`).
+
 ## Milestones
 
 | # | Content | Release |
@@ -343,6 +369,6 @@ M6: unit tests for UID rewriting (recurrence overrides, folded UID lines, VALARM
 | M4 | Providers Mailcow + Stalwart, import wizard, service-account mode | 0.5.x |
 | M5 | Scheduler polish, notifications, metrics, retention, audit log UI | 0.6.x |
 | M6 | Restore | 0.7.x |
-| M7 | Hardening, docs, security review | 1.0.0 |
+| M7 | Hardening, docs, security review | 0.8.x (1.0.0 after the real Mailcow test) |
 
 Versioning: SemVer from 0.1.0, Conventional Commits + release-please; every merge to main can release (fix = patch, feat = minor).

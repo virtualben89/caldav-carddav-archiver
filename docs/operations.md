@@ -35,7 +35,7 @@ The page *Withheld deletions* (`/admin/guards`, linked from the dashboard, the a
 | `restore_finished` | info (warning if partial) | a restore job finished; written/failed counts ([restore.md](restore.md)) |
 | `restore_failed` | error | a restore job failed (e.g. the collection could not be created) |
 
-Events are written to a queue in the database (so CLI commands such as `rotate-key` notify too) and delivered by `serve` every few seconds: up to 5 attempts with backoff (30 s, 2 min, 8 min, 32 min), at most 200 queued per channel (beyond that new ones are logged as "queue full"). The channel page shows the delivery log (last 100 per channel) and has "Send test notification". Messages are in the instance language set on the notifications page and contain the instance name, account addresses, counts and short error texts — never item contents or secrets — plus a link when `ARCHIVER_BASE_URL` is set.
+Events are written to a queue in the database (so CLI commands such as `rotate-key` notify too) and delivered by `serve` every few seconds, each channel by its own worker (up to 8 channels at a time, a channel's messages in order), so a hanging target never delays the others: up to 5 attempts with backoff (30 s, 2 min, 8 min, 32 min), at most 200 queued per channel (beyond that new ones are logged as "queue full"). The channel page shows the delivery log (last 100 per channel) and has "Send test notification". Messages are in the instance language set on the notifications page and contain the instance name, account addresses, counts and short error texts — never item contents or secrets — plus a link when `ARCHIVER_BASE_URL` is set.
 
 Outbound HTTP: only http/https, 15 s timeout, at most 3 redirects and only within the same origin (no https → http, tokens never go to another host), responses read up to 64 KiB, no proxy. Private and LAN addresses are allowed on purpose (Gotify in the LAN is the main use case). Consequence (SSRF): an admin can make the server send POST requests to internal addresses — channel configuration is admin-only and audited; do not give the admin role to people you would not let into that network. Errors in the log carry the host and status only, never the URL path/query.
 
@@ -111,7 +111,7 @@ scrape_configs:
 | `archiver_withheld_deletion_collections`, `archiver_notifications_pending`, `archiver_notification_channels_failing` | gauge | – |
 | `archiver_account_{items,deleted_items,versions,consecutive_failures,enabled,last_success_timestamp_seconds}` | gauge | `account_id` (+ `email`) |
 
-Counters are per process (they restart at 0). Per-account gauges are read from the database and cached for 30 s. Cardinality: six series per account; with `ARCHIVER_METRICS_ACCOUNT_LABELS=email` the address is added as a label (personal data in your monitoring — the default `id` avoids that). Example alerts: `archiver_account_consecutive_failures > 2`, `time() - archiver_account_last_success_timestamp_seconds > 86400`, `archiver_withheld_deletion_collections > 0`.
+**Persistent counters**: `archiver_sync_runs_total`, `archiver_notifications_total`, `archiver_exports_total`, `archiver_retention_deleted_total`, `archiver_restore_jobs_total` and `archiver_restore_items_total` are stored in the database (`metric_totals`; every increment, also from CLI commands such as `archiver sync` or `export`). They survive restarts and every instance reports the same values (with several replicas use `max()`, not `sum()`). After the upgrade to 0.8 they start from what the database still knows (sync runs, restore jobs, export audit entries, the delivery log). **Process-local** (restart at 0): `archiver_login_failures_total`, `archiver_sync_duration_seconds`, `archiver_scheduler_active` and the DB pool gauges. Per-account gauges are read from the database and cached for 30 s. Cardinality: six series per account; with `ARCHIVER_METRICS_ACCOUNT_LABELS=email` the address is added as a label (personal data in your monitoring — the default `id` avoids that). Example alerts: `archiver_account_consecutive_failures > 2`, `time() - archiver_account_last_success_timestamp_seconds > 86400`, `archiver_withheld_deletion_collections > 0`.
 
 ## Retention
 
@@ -141,6 +141,142 @@ Purged data is still in database **backups** until they expire — plan backup r
 
 ## Backups
 
-- Back up PostgreSQL (e.g. `pg_dump -Fc` daily, or WAL archiving) **and** the master key separately: without the key, stored credentials and notification secrets cannot be decrypted (the archive content itself is plaintext).
-- Test restores; the archive is only as good as its backups.
-- After `rotate-key`, keep the old key until backups encrypted with it have expired.
+The archive is the PostgreSQL database plus the master key. Back up both, **separately**:
+
+- **Database**: `pg_dump -Fc` daily (or WAL archiving / snapshots for large archives). With the compose file:
+
+  ```sh
+  docker compose exec -T db pg_dump -U archiver -Fc archiver > archive-$(date +%F).dump
+  ```
+
+- **Master key** (`secrets/master_key`, `ARCHIVER_MASTER_KEY`): it decrypts the stored DAV passwords, restore credentials, provider API keys, service-account secrets, TOTP secrets and notification secrets. Archive content (events, contacts, versions) is plaintext in the database and readable without it. **Without the key these secrets are lost**: the archive stays browsable and exportable, but every account needs its password again, and users must re-enroll TOTP (`archiver user reset-2fa`). Keep the key in a password manager or secret store, never next to the dumps.
+
+**Restoring the archive** (disaster recovery, new host):
+
+```sh
+docker compose up -d db                                  # empty database, same version or newer
+docker compose exec -T db pg_restore -U archiver -d archiver --clean --if-exists --no-owner < archive-2026-12-07.dump
+docker compose up -d app                                 # same master key; migrations run on start
+```
+
+Restore into an **empty** database with the same master key. A newer app version migrates the restored schema on start. Downgrades are not supported: never run an older release against a dump made by a newer one (the old binary would not know the newer tables and triggers). Test the restore regularly (e.g. into a throwaway compose project) and check the dashboard counts and a sample export.
+
+**Key rotation** (e.g. when someone who knew the key leaves):
+
+1. Generate a new key: `openssl rand -base64 32 > secrets/master_key.new`.
+2. Run `archiver rotate-key` with `ARCHIVER_MASTER_KEY` = new key and `ARCHIVER_MASTER_KEY_OLD` = old key. It re-encrypts every secret in one transaction (all or nothing) and is audited (`key.rotate`, notification `key_rotated`).
+3. Restart `serve` with only the new key.
+4. Keep the old key until all backups encrypted with it have expired: a dump taken before the rotation still needs the old key.
+
+Purged data (account purge, retention) stays in older dumps until they expire.
+
+## Reverse proxy
+
+The app speaks plain HTTP on port 8080 (bound to 127.0.0.1 in `compose.yaml`). Put a TLS-terminating proxy in front and set
+
+- `ARCHIVER_BASE_URL=https://archive.example.com`: secure `__Host-` cookies, the CSRF origin check and HSTS (`Strict-Transport-Security: max-age=63072000; includeSubDomains`, sent on every response because browsers ignore it over plain http);
+- `ARCHIVER_TRUSTED_PROXIES` to the proxy's address or network: only then are `X-Forwarded-For` (client IP for the login throttle and audit) and `X-Forwarded-Proto` honored. Leave it empty if the proxy is not on a fixed network; never set `0.0.0.0/0`.
+
+Long exports stream for minutes: allow long read timeouts on `/export` and do not buffer responses.
+
+**Traefik** (labels; full override in `compose.traefik.example.yaml`):
+
+```yaml
+services:
+  app:
+    environment:
+      ARCHIVER_BASE_URL: https://archive.example.com
+      ARCHIVER_TRUSTED_PROXIES: 172.16.0.0/12   # the Traefik network
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.archiver.rule: Host(`archive.example.com`)
+      traefik.http.routers.archiver.entrypoints: websecure
+      traefik.http.routers.archiver.tls.certresolver: letsencrypt
+      traefik.http.services.archiver.loadbalancer.server.port: "8080"
+```
+
+**Caddy**:
+
+```
+archive.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+```
+
+with `ARCHIVER_TRUSTED_PROXIES=127.0.0.1/32` (Caddy sets `X-Forwarded-For` / `-Proto`).
+
+**nginx**:
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name archive.example.com;
+    # ssl_certificate ... ;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        client_max_body_size 2m;
+    }
+}
+```
+
+with `ARCHIVER_TRUSTED_PROXIES=127.0.0.1/32`. The app sets its own security headers (CSP, `X-Frame-Options`, `Referrer-Policy`, …); do not add conflicting ones in the proxy.
+
+## Container hardening
+
+The image is distroless `nonroot` (no shell) and needs no writable path. Run it as in `compose.yaml`:
+
+```yaml
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+```
+
+`/tmp` is not used by the app (exports stream directly to the client); the tmpfs only keeps Go's runtime and future debugging tools from failing on a read-only root. Keep PostgreSQL on an internal network (`backend: internal: true`). The E2E test of each release runs the whole flow with exactly these settings.
+
+## Monitoring
+
+1. Enable metrics on a separate internal address: `ARCHIVER_METRICS=on`, `ARCHIVER_METRICS_ADDR=0.0.0.0:9090` on a Docker network shared only with Prometheus (or `127.0.0.1:9090` on the host), optionally plus `ARCHIVER_METRICS_TOKEN_FILE`. That listener serves only `/metrics`.
+2. Prometheus job:
+
+   ```yaml
+   scrape_configs:
+     - job_name: caldav-carddav-archiver
+       static_configs:
+         - targets: ["archiver:9090"]
+       # with a token: authorization: { credentials_file: /etc/prometheus/archiver_token }
+   ```
+
+3. Alerts (examples):
+
+   ```yaml
+   groups:
+     - name: archiver
+       rules:
+         - alert: ArchiverSyncFailing
+           expr: archiver_account_consecutive_failures > 2
+           for: 1h
+         - alert: ArchiverSyncStale
+           expr: time() - archiver_account_last_success_timestamp_seconds > 86400 and archiver_account_enabled == 1
+         - alert: ArchiverWithheldDeletions
+           expr: archiver_withheld_deletion_collections > 0
+           for: 6h
+         - alert: ArchiverNotificationsFailing
+           expr: archiver_notification_channels_failing > 0
+           for: 1h
+         - alert: ArchiverRestoreItemsFailed
+           expr: increase(archiver_restore_items_total{result="failed"}[1h]) > 0
+   ```
+
+4. Liveness/readiness: `GET /healthz` (process) and `/readyz` (database ping) on the main port; the image's Docker `HEALTHCHECK` uses `archiver healthcheck`.
+5. Notifications (Settings → Notifications) cover the same events for people.
