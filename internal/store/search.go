@@ -98,7 +98,8 @@ func (s *Store) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchResu
 	res := SearchResult{Mode: ModeFTS}
 	q.Page = min(max(q.Page, 1), SearchMaxTotal/SearchPageSize)
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true)`, searchTimeout); err != nil {
+		// JIT compilation costs ~100 ms per search and never pays off here.
+		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true), set_config('jit', 'off', true)`, searchTimeout); err != nil {
 			return err
 		}
 		if err := runSearch(ctx, tx, v, q, ModeFTS, &res); err != nil || res.Total > 0 {
@@ -151,15 +152,21 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 	args = []any{v.Admin, v.UserID}
 	arg := func(x any) string { args = append(args, x); return "$" + strconv.Itoa(len(args)) }
 	where := []string{visible}
+	with := "WITH "
 	rank, snippet, title := "0::real", "NULL::text", "NULL::text"
 	switch text := strings.TrimSpace(q.Text); {
 	case text == "":
 	case mode == ModeTrgm:
 		terms := trgmTerms(text)
+		var cond []string
 		for _, t := range terms {
 			p := arg(t)
-			where = append(where, fmt.Sprintf(`(%[1]s LIKE '%%' || lower(archive_fold(%[2]s)) || '%%' OR lower(archive_fold(%[2]s)) <%% %[1]s)`, trgmDoc, p))
+			cond = append(cond, fmt.Sprintf(`(%[1]s LIKE '%%' || lower(archive_fold(%[2]s)) || '%%' OR lower(archive_fold(%[2]s)) <%% %[1]s)`, trgmDoc, p))
 		}
+		// Candidates come from the trigram index alone (materialized): joined
+		// with the other filters the planner walked all items instead.
+		with = `WITH cand AS MATERIALIZED (SELECT v.id FROM item_versions v WHERE ` + strings.Join(cond, ` AND `) + `), `
+		where = append(where, `v.id IN (SELECT id FROM cand)`)
 		rank = fmt.Sprintf(`word_similarity(lower(archive_fold(%s)), %s)`, arg(strings.Join(terms, " ")), trgmDoc)
 		snippet = `(SELECT CASE WHEN length(t) > 240 THEN left(t, 240) || ' …' ELSE t END FROM (SELECT ` + snippetDoc + ` AS t) d)`
 	default:
@@ -199,7 +206,7 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 		// Per item the best matching version (newest on ties).
 		join, distinct, order = `v.item_id = i.id`, `DISTINCT ON (i.id) `, ` ORDER BY i.id, r DESC, v.version_no DESC`
 	}
-	cte = `WITH hits AS (SELECT ` + distinct + `i.id AS item_id, v.id AS version_id, ` + rank + ` AS r, v.fetched_at AS f
+	cte = with + `hits AS (SELECT ` + distinct + `i.id AS item_id, v.id AS version_id, ` + rank + ` AS r, v.fetched_at AS f
 		FROM items i JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
 		JOIN item_versions v ON ` + join + `
 		WHERE ` + strings.Join(where, ` AND `) + order + `) `
@@ -208,15 +215,25 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 
 func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode string, res *SearchResult) error {
 	cte, snippet, title, args := buildSearch(v, q, mode)
-	if err := tx.QueryRow(ctx, cte+`SELECT count(*) FROM (SELECT 1 FROM hits LIMIT `+strconv.Itoa(SearchMaxTotal+1)+`) t`, args...).
-		Scan(&res.Total); err != nil {
+	count := func() error {
+		err := tx.QueryRow(ctx, cte+`SELECT count(*) FROM (SELECT 1 FROM hits LIMIT `+strconv.Itoa(SearchMaxTotal+1)+`) t`, args...).Scan(&res.Total)
+		res.Capped = res.Total > SearchMaxTotal
+		res.Total = min(res.Total, SearchMaxTotal)
 		return err
 	}
-	res.Capped = res.Total > SearchMaxTotal
-	res.Total = min(res.Total, SearchMaxTotal)
-	if res.Total == 0 {
-		res.Hits = nil
-		return nil
+	// A text search ranks every hit anyway, so the page query also counts
+	// them (window); without text the count can stop at 1001 rows and the
+	// page walks the newest versions, so they stay separate.
+	text := strings.TrimSpace(q.Text) != ""
+	if !text {
+		if err := count(); err != nil || res.Total == 0 {
+			res.Hits = nil
+			return err
+		}
+	}
+	totalSQL := "0::bigint"
+	if text {
+		totalSQL = "count(*) OVER ()"
 	}
 	n := len(args)
 	args = append(args, SearchPageSize, (q.Page-1)*SearchPageSize)
@@ -225,20 +242,29 @@ func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode str
 		i.current_version_id = v.id, i.kind, coalesce(v.summary, v.fn, ''), v.dtstart, v.due, coalesce(v.org, ''),
 		coalesce(v.emails[1], ''), i.deleted_at, a.id, a.email, c.id, coalesce(nullif(c.display_name, ''), c.href),
 		coalesce(`+snippet+`, ''), coalesce(`+title+`, '')
-		FROM (SELECT * FROM hits ORDER BY r DESC, f DESC, item_id DESC LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2)+`) h
+		, h.total
+		FROM (SELECT *, `+totalSQL+` AS total FROM hits ORDER BY r DESC, f DESC, item_id DESC LIMIT $`+strconv.Itoa(n+1)+` OFFSET $`+strconv.Itoa(n+2)+`) h
 		JOIN items i ON i.id = h.item_id JOIN item_versions v ON v.id = h.version_id
 		JOIN collections c ON c.id = i.collection_id JOIN archive_accounts a ON a.id = c.account_id
 		ORDER BY h.r DESC, h.f DESC, h.item_id DESC`, args...)
 	if err != nil {
 		return err
 	}
+	total := 0
 	res.Hits, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (SearchHit, error) {
 		var h SearchHit
 		err := r.Scan(&h.ItemID, &h.VersionID, &h.VersionNo, &h.Versions, &h.Current, &h.Kind, &h.Title, &h.Start, &h.Due,
-			&h.Org, &h.Email, &h.DeletedAt, &h.AccountID, &h.AccountEmail, &h.CollectionID, &h.CollectionName, &h.Snippet, &h.TitleHL)
+			&h.Org, &h.Email, &h.DeletedAt, &h.AccountID, &h.AccountEmail, &h.CollectionID, &h.CollectionName, &h.Snippet, &h.TitleHL, &total)
 		return h, err
 	})
-	return err
+	if err != nil || !text {
+		return err
+	}
+	if len(res.Hits) == 0 && q.Page > 1 {
+		return count() // page beyond the end: the window saw no rows
+	}
+	res.Total, res.Capped = min(total, SearchMaxTotal), total > SearchMaxTotal
+	return nil
 }
 
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

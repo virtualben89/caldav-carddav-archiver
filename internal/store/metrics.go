@@ -25,12 +25,10 @@ type AccountMetric struct {
 func (s *Store) ArchiveMetrics(ctx context.Context) ([]AccountMetric, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT a.id, a.email, a.enabled, a.consecutive_failures,
 		(SELECT max(r.finished_at) FROM sync_runs r WHERE r.account_id = a.id AND r.status = 'success'),
-		coalesce(x.items, 0), coalesce(x.deleted, 0), coalesce(y.versions, 0)
+		coalesce(x.items, 0), coalesce(x.deleted, 0), coalesce(x.versions, 0)
 		FROM archive_accounts a
-		LEFT JOIN (SELECT c.account_id, count(*) AS items, count(*) FILTER (WHERE i.deleted_at IS NOT NULL) AS deleted
-			FROM items i JOIN collections c ON c.id = i.collection_id GROUP BY 1) x ON x.account_id = a.id
-		LEFT JOIN (SELECT c.account_id, count(*) AS versions FROM item_versions v JOIN items i ON i.id = v.item_id
-			JOIN collections c ON c.id = i.collection_id GROUP BY 1) y ON y.account_id = a.id
+		LEFT JOIN (SELECT c.account_id, sum(st.items)::bigint AS items, sum(st.deleted)::bigint AS deleted, sum(st.versions)::bigint AS versions
+			FROM collection_stats st JOIN collections c ON c.id = st.collection_id GROUP BY 1) x ON x.account_id = a.id
 		ORDER BY a.id`)
 	if err != nil {
 		return nil, err
