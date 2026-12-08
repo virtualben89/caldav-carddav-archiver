@@ -185,10 +185,14 @@ func (s *Store) CreateRestoreJob(ctx context.Context, actor string, j RestoreJob
 		}
 		rows := make([][]any, len(items))
 		for i, it := range items {
-			rows[i] = []any{j.ID, it.ItemID, it.VersionID, it.Kind, it.UID, it.Title, it.Deleted, it.Name}
+			var newUID any
+			if it.NewUID != "" {
+				newUID = it.NewUID
+			}
+			rows[i] = []any{j.ID, it.ItemID, it.VersionID, it.Kind, it.UID, it.Title, it.Deleted, it.Name, newUID}
 		}
 		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"restore_job_items"},
-			[]string{"job_id", "item_id", "version_id", "kind", "uid", "title", "deleted", "name"}, pgx.CopyFromRows(rows)); err != nil {
+			[]string{"job_id", "item_id", "version_id", "kind", "uid", "title", "deleted", "name", "new_uid"}, pgx.CopyFromRows(rows)); err != nil {
 			return err
 		}
 		d := map[string]any{"source": j.SourceKind, "source_label": j.SourceLabel, "target_account_id": j.TargetAccountID,
