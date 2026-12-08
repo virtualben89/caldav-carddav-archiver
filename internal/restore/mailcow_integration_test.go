@@ -297,6 +297,15 @@ func TestMailcow(t *testing.T) {
 		t.Fatalf("initial sync %+v", sum)
 	}
 	colCal, colBook, colGuard := e.collection(cal), e.collection(book), e.collection(gcal)
+	cols, _ := st.VisibleCollections(ctx, admin, accA)
+	for _, c := range cols {
+		if provider.SkipCollection(provider.KindMailcow, alice.email, c.Href) {
+			t.Fatalf("global address list archived: %s", c.Href)
+		}
+	}
+	if !slices.ContainsFunc(cols, func(c store.CollectionView) bool { return strings.HasSuffix(c.Href, "/Contacts/personal/") }) {
+		t.Fatalf("personal address book missing: %+v", cols)
+	}
 	if n := mcCount(t, st, colCal); n != 4 {
 		t.Fatalf("calendar items %d", n)
 	}
