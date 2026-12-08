@@ -55,7 +55,7 @@ Verified on Stalwart v1.2.3 (integration test `TestStalwartRestore`): an event w
 
 ## UIDs
 
-- **Default: keep UIDs.** If the server refuses an item because its UID already exists (`403`/`409` with `CALDAV:no-uid-conflict` / `CARDDAV:no-uid-conflict`, or SOGo's `409 "Event UID already in use"`), the item is written once more with a new random UID; the report lists the new UID. Repeated UIDs within one plan (e.g. selected items from two collections) are flagged in the preview.
+- **Default: keep UIDs.** If the server refuses an item because its UID already exists (`403`/`409` with `CALDAV:no-uid-conflict` / `CARDDAV:no-uid-conflict`, or SOGo's `409 "Event UID already in use"`), the item is written once more with a new random UID; the report lists the new UID. Repeated UIDs within one plan (e.g. selected items from two collections) are flagged in the preview and get a new UID when the job is created.
 - **"Assign new UIDs" (`--new-uids`):** every item gets a new UID. For iCalendar the UID of every top-level component is rewritten consistently, including all recurrence overrides (`RECURRENCE-ID` instances) of the series; `VALARM` UIDs are left alone. For vCards the `UID` line is rewritten.
 - Stalwart enforces UID uniqueness **per collection** (verified: the same UID in another calendar of the same account is accepted), so restoring the same data twice — each time into a new collection — needs no new UIDs. Servers that enforce it per calendar home (RFC 4791 allows both) trigger the fallback.
 
@@ -80,28 +80,31 @@ archiver account restore-credential clear --id 7
 
 ## Providers
 
-| | Stalwart v1.2.3 (tested) | Mailcow / SOGo (not testable here) |
+| | Stalwart v1.2.3 (tested) | mailcow 2026-11b / SOGo 5.12.13 (tested) |
 |---|---|---|
-| Create calendar | `MKCALENDAR` → 201; existing URL → 405 | `MKCALENDAR` implemented (`davCreateCalendarCollection`), fixed for iCal in SOGo 4.1.1 |
-| Create address book | extended `MKCOL` → 201 | `MKCOL` with a body is handled in `SOGoParentFolder` (resource type checked) |
-| Conditional `PUT` | `If-None-Match: *` honored (412) | not found in `SOGoContentObject.m`'s `PUTAction`; unverified |
-| Duplicate UID | 403 `no-uid-conflict`, per collection | 409 "Event UID already in use." (calendar); contacts unverified |
-| Invalid data | 412 `valid-calendar-object-resource` | unverified |
-| Scheduling | server-side, suppressed by `SCHEDULE-AGENT=CLIENT` | SOGo sends iMIP itself; `SCHEDULE-AGENT` handling unverified |
-| Write login | app password, or service account `user%svc` with `impersonate` | per-mailbox app password with DAV access |
+| Create calendar | `MKCALENDAR` → 201; existing URL → 405 | `MKCALENDAR` → 201 (display name and description kept); existing URL → 405 |
+| Component set | as requested | ignored: every calendar takes VEVENT, VTODO (and VFREEBUSY), so mixed calendars never split |
+| Create address book | extended `MKCOL` → 201 | extended `MKCOL` → 201, but display name and `addressbook-description` are **dropped** (the URL segment is shown as name) |
+| Conditional `PUT` | `If-None-Match: *` honored (412) | **ignored**: a second `PUT` to an existing href answers 204 and overwrites |
+| Duplicate UID | 403 `no-uid-conflict`, per collection | sometimes 409 "Event UID already in use.", sometimes accepted (two objects with one UID) |
+| Invalid data | 412 `valid-calendar-object-resource` | 404 "the requested object could not be found!" |
+| Scheduling | server-side, suppressed by `SCHEDULE-AGENT=CLIENT` | `SCHEDULE-AGENT=CLIENT` suppresses the mail but **not** the copy in internal attendees' calendars (see below) |
+| Write login | app password, or service account `user%svc` with `impersonate` | per-mailbox app password with DAV access (a service account does not exist on mailcow) |
 
 Mixed calendars: the restore creates one calendar with the components present (VEVENT, VTODO, VJOURNAL). Both tested servers accept mixed component sets. A server that allows only one component type per calendar answers `403` with `CALDAV:supported-calendar-component` (RFC 4791 §5.3.2.1), either to the `MKCALENDAR` with several components or to the `PUT` of a `VTODO` into a calendar it created for events only. The job then **splits**: the main calendar keeps the primary component (VEVENT if present), and every other component gets one more new calendar `<name> (Tasks)` / `<name> (Journal)` (suffix in the instance language from *Settings → Notifications*, e.g. `(Aufgaben)`), with the URL segment `<segment>-todo` / `-journal`. The same rules apply (new collection, conditional `PUT` only, job marker in the description). The split is stored on the job before the calendar is created, so a resumed job adopts it and routes the remaining items there again. The job page, `archiver restore status` and the `restore.finish` audit entry list the extra calendars; both are marked "restored by job #N" after the next sync. Tested with a fake server in both modes (`davtest` `OneComponent`, `FirstComponentOnly`).
 
 If a server refuses collection creation (403, 405, 501), the job fails with the status and a hint; there is no fallback to existing collections.
 
-### To verify against a real Mailcow
+### SOGo (mailcow) specifics
 
-1. `MKCALENDAR` below `/SOGo/dav/<mailbox>/Calendar/` with an app password (and that the display name/description are applied).
-2. Extended `MKCOL` with the addressbook resource type below `/SOGo/dav/<mailbox>/Contacts/`.
-3. Whether `PUT` with `If-None-Match: *` on an existing resource returns 412 (if SOGo ignores it, a resumed job could overwrite *its own* earlier write in the new collection; nothing else can be affected because the collection is new).
-4. Duplicate UID responses for events (409 expected) and contacts.
-5. Whether `SCHEDULE-AGENT=CLIENT` suppresses SOGo's iMIP mails for restored events with attendees.
-6. Behavior for `VTODO` in a calendar created with VEVENT+VTODO.
+Verified against mailcow-dockerized 2026-11b with SOGo 5.12.13 (`make test-mailcow`, `internal/restore/mailcow_integration_test.go`):
+
+- **No overwrite despite the ignored `If-None-Match`.** The restore writes only into collections it created in the same job (a taken URL is never reused) and gives every member a unique name, so the only resource a `PUT` can hit twice is its own earlier write of the same bytes (retry after a 5xx, or resuming an interrupted job). Existing data is never a target.
+- **Resume.** A job that already recorded its collection reclaims it from the job record; the description marker (dropped by SOGo for address books) is only needed when the creation result itself was lost. In that rare case on an address book the job fails with "already exists" and the half-created collection stays (visible in SOGo, named after the URL segment).
+- **Scheduling.** SOGo ignores `SCHEDULE-AGENT=CLIENT` for internal attendees: restoring a meeting into the organizer's account created the event in the attendee's calendar, or **overwrote the attendee's existing copy with the same UID** (no mail was sent). Without an `ORGANIZER` SOGo schedules nothing (no copy, no mail). Therefore, with "Do not send invitations", restores into SOGo collections (`/SOGo/dav/`) additionally rename `ORGANIZER` to `X-ARCHIVER-ORGANIZER` (value and parameters kept). The restored event then shows no organizer in clients; the archive and exports keep the original. Stored unchanged, an event where the account is only an attendee and `ORGANIZER` is another internal user made SOGo send a mail to that organizer; events without `ORGANIZER` caused no mail and no calendar change in any tested case.
+- **Duplicate UIDs.** SOGo does not reliably refuse a second object with the same UID, so items repeating a UID within a plan get their new UID when the job is created (not on a server conflict).
+- **Names.** Restored calendars show the job's name; restored address books show the URL segment (`restored-<date>-<name>-<id>`).
+- Recurring series with overrides (`RECURRENCE-ID`), tasks in the same calendar, umlauts and a 300 KiB contact photo were restored and read back; the original collection's members and ETags were unchanged afterwards.
 
 ## Troubleshooting
 

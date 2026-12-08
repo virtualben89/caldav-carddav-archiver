@@ -55,7 +55,7 @@ Geprüft mit Stalwart v1.2.3 (Integrationstest `TestStalwartRestore`): Ein Termi
 
 ## UIDs
 
-- **Standard: UIDs behalten.** Lehnt der Server einen Eintrag ab, weil die UID schon existiert (`403`/`409` mit `CALDAV:no-uid-conflict` / `CARDDAV:no-uid-conflict` oder SOGos `409 „Event UID already in use“`), wird er noch einmal mit einer neuen zufälligen UID geschrieben; der Bericht nennt die neue UID. Wiederholte UIDs innerhalb eines Plans (z. B. ausgewählte Einträge aus zwei Sammlungen) markiert die Vorschau.
+- **Standard: UIDs behalten.** Lehnt der Server einen Eintrag ab, weil die UID schon existiert (`403`/`409` mit `CALDAV:no-uid-conflict` / `CARDDAV:no-uid-conflict` oder SOGos `409 „Event UID already in use“`), wird er noch einmal mit einer neuen zufälligen UID geschrieben; der Bericht nennt die neue UID. Wiederholte UIDs innerhalb eines Plans (z. B. ausgewählte Einträge aus zwei Sammlungen) markiert die Vorschau; sie bekommen beim Anlegen des Auftrags eine neue UID.
 - **„Allen Einträgen neue UIDs geben“ (`--new-uids`):** Jeder Eintrag bekommt eine neue UID. Bei iCalendar wird die UID jeder Komponente der obersten Ebene einheitlich ersetzt, einschließlich aller Ausnahmen einer Serie (`RECURRENCE-ID`); UIDs in `VALARM` bleiben. Bei vCards wird die Zeile `UID` ersetzt.
 - Stalwart prüft UIDs **pro Sammlung** (geprüft: dieselbe UID in einem anderen Kalender desselben Kontos wird angenommen); dieselben Daten zweimal wiederherzustellen – jedes Mal in eine neue Sammlung – braucht also keine neuen UIDs. Server, die pro Kalender-Home prüfen (RFC 4791 erlaubt beides), lösen den Ersatz aus.
 
@@ -80,28 +80,31 @@ archiver account restore-credential clear --id 7
 
 ## Anbieter
 
-| | Stalwart v1.2.3 (getestet) | Mailcow / SOGo (hier nicht testbar) |
+| | Stalwart v1.2.3 (getestet) | mailcow 2026-11b / SOGo 5.12.13 (getestet) |
 |---|---|---|
-| Kalender anlegen | `MKCALENDAR` → 201; bestehende URL → 405 | `MKCALENDAR` implementiert (`davCreateCalendarCollection`), für iCal in SOGo 4.1.1 korrigiert |
-| Adressbuch anlegen | erweitertes `MKCOL` → 201 | `MKCOL` mit Body wird in `SOGoParentFolder` behandelt (Ressourcentyp geprüft) |
-| Bedingtes `PUT` | `If-None-Match: *` wird beachtet (412) | in `PUTAction` von `SOGoContentObject.m` nicht gefunden; ungeprüft |
-| Doppelte UID | 403 `no-uid-conflict`, pro Sammlung | 409 „Event UID already in use.“ (Kalender); Kontakte ungeprüft |
-| Ungültige Daten | 412 `valid-calendar-object-resource` | ungeprüft |
-| Terminplanung | serverseitig, unterdrückt durch `SCHEDULE-AGENT=CLIENT` | SOGo verschickt iMIP selbst; Umgang mit `SCHEDULE-AGENT` ungeprüft |
-| Schreib-Login | App-Passwort oder Dienstkonto `user%svc` mit `impersonate` | App-Passwort des Postfachs mit DAV-Zugriff |
+| Kalender anlegen | `MKCALENDAR` → 201; bestehende URL → 405 | `MKCALENDAR` → 201 (Anzeigename und Beschreibung bleiben); bestehende URL → 405 |
+| Komponenten | wie angefordert | ignoriert: jeder Kalender nimmt VEVENT, VTODO (und VFREEBUSY), gemischte Kalender werden nie aufgeteilt |
+| Adressbuch anlegen | erweitertes `MKCOL` → 201 | erweitertes `MKCOL` → 201, Anzeigename und `addressbook-description` werden aber **verworfen** (angezeigt wird das URL-Segment) |
+| Bedingtes `PUT` | `If-None-Match: *` wird beachtet (412) | **ignoriert**: ein zweites `PUT` auf eine bestehende Adresse antwortet 204 und überschreibt |
+| Doppelte UID | 403 `no-uid-conflict`, pro Sammlung | teils 409 „Event UID already in use.“, teils angenommen (zwei Objekte mit einer UID) |
+| Ungültige Daten | 412 `valid-calendar-object-resource` | 404 „the requested object could not be found!“ |
+| Terminplanung | serverseitig, unterdrückt durch `SCHEDULE-AGENT=CLIENT` | `SCHEDULE-AGENT=CLIENT` unterdrückt die Mail, aber **nicht** die Kopie in Kalendern interner Teilnehmender (siehe unten) |
+| Schreib-Login | App-Passwort oder Dienstkonto `user%svc` mit `impersonate` | App-Passwort des Postfachs mit DAV-Zugriff (ein Dienstkonto gibt es bei mailcow nicht) |
 
 Gemischte Kalender: Die Wiederherstellung legt einen Kalender mit den vorhandenen Komponenten an (VEVENT, VTODO, VJOURNAL). Beide getesteten Server akzeptieren gemischte Komponenten. Ein Server, der nur einen Komponententyp pro Kalender erlaubt, antwortet mit `403` und `CALDAV:supported-calendar-component` (RFC 4791 §5.3.2.1), entweder auf das `MKCALENDAR` mit mehreren Komponenten oder auf den `PUT` eines `VTODO` in einen nur für Termine angelegten Kalender. Der Auftrag **teilt dann auf**: Der Hauptkalender behält die primäre Komponente (VEVENT, falls vorhanden), jede weitere Komponente bekommt einen zusätzlichen neuen Kalender `<Name> (Aufgaben)` / `<Name> (Journal)` (Zusatz in der Instanzsprache aus *Einstellungen → Benachrichtigungen*) mit dem URL-Segment `<Segment>-todo` / `-journal`. Es gelten dieselben Regeln (neue Sammlung, nur bedingte `PUT`s, Auftragsmarke in der Beschreibung). Die Aufteilung wird vor dem Anlegen am Auftrag gespeichert; ein fortgesetzter Auftrag übernimmt den Kalender und schreibt die restlichen Einträge wieder dorthin. Auftragsseite, `archiver restore status` und der Audit-Eintrag `restore.finish` nennen die zusätzlichen Kalender; nach der nächsten Synchronisierung sind beide als „wiederhergestellt durch Auftrag #N“ markiert. Getestet mit einem Testserver in beiden Varianten (`davtest` `OneComponent`, `FirstComponentOnly`).
 
 Lehnt ein Server das Anlegen von Sammlungen ab (403, 405, 501), scheitert der Auftrag mit Status und Hinweis; es gibt keinen Rückfall auf bestehende Sammlungen.
 
-### Gegen ein echtes Mailcow zu prüfen
+### Besonderheiten von SOGo (mailcow)
 
-1. `MKCALENDAR` unterhalb von `/SOGo/dav/<Postfach>/Calendar/` mit einem App-Passwort (und ob Anzeigename/Beschreibung übernommen werden).
-2. Erweitertes `MKCOL` mit Ressourcentyp addressbook unterhalb von `/SOGo/dav/<Postfach>/Contacts/`.
-3. Ob `PUT` mit `If-None-Match: *` auf eine bestehende Ressource 412 liefert (ignoriert SOGo das, könnte ein fortgesetzter Auftrag seinen *eigenen* früheren Schreibvorgang in der neuen Sammlung überschreiben; anderes kann nicht betroffen sein, weil die Sammlung neu ist).
-4. Antworten auf doppelte UIDs bei Terminen (409 erwartet) und Kontakten.
-5. Ob `SCHEDULE-AGENT=CLIENT` SOGos iMIP-Mails für wiederhergestellte Termine mit Teilnehmenden unterdrückt.
-6. Verhalten für `VTODO` in einem mit VEVENT+VTODO angelegten Kalender.
+Geprüft gegen mailcow-dockerized 2026-11b mit SOGo 5.12.13 (`make test-mailcow`, `internal/restore/mailcow_integration_test.go`):
+
+- **Kein Überschreiben trotz ignoriertem `If-None-Match`.** Die Wiederherstellung schreibt nur in Sammlungen, die sie im selben Auftrag angelegt hat (eine belegte URL wird nie wiederverwendet), und gibt jedem Eintrag einen eindeutigen Namen. Ein `PUT` kann also höchstens den eigenen früheren Schreibvorgang mit denselben Bytes noch einmal treffen (Wiederholung nach 5xx oder Fortsetzen eines unterbrochenen Auftrags). Bestehende Daten sind nie das Ziel.
+- **Fortsetzen.** Ein Auftrag, der seine Sammlung schon gespeichert hat, übernimmt sie aus dem Auftrag; die Marke in der Beschreibung (bei Adressbüchern von SOGo verworfen) braucht es nur, wenn schon die Antwort auf das Anlegen verloren ging. In diesem seltenen Fall scheitert ein Adressbuch-Auftrag mit „existiert bereits“, und die halb angelegte Sammlung bleibt (in SOGo unter dem URL-Segment sichtbar).
+- **Terminplanung.** SOGo ignoriert `SCHEDULE-AGENT=CLIENT` bei internen Teilnehmenden: Ein in das Konto des Organisators wiederhergestellter Termin wurde im Kalender der Teilnehmerin angelegt bzw. hat **ihre vorhandene Kopie mit derselben UID überschrieben** (ohne Mail). Ohne `ORGANIZER` plant SOGo nichts (keine Kopie, keine Mail). Deshalb benennt „Keine Einladungen verschicken“ bei Wiederherstellungen in SOGo-Sammlungen (`/SOGo/dav/`) zusätzlich `ORGANIZER` in `X-ARCHIVER-ORGANIZER` um (Wert und Parameter bleiben). Der wiederhergestellte Termin zeigt in Clients dann keinen Organisator; Archiv und Exporte behalten das Original. Unverändert gespeichert, hat ein Termin, bei dem das Konto nur Teilnehmer und `ORGANIZER` ein anderes internes Postfach ist, eine Mail an diesen Organisator ausgelöst; Termine ohne `ORGANIZER` haben in keinem getesteten Fall eine Mail oder Kalenderänderung ausgelöst.
+- **Doppelte UIDs.** SOGo lehnt ein zweites Objekt mit derselben UID nicht zuverlässig ab; Einträge, die eine UID im Plan wiederholen, bekommen ihre neue UID daher schon beim Anlegen des Auftrags (nicht erst bei einem Serverkonflikt).
+- **Namen.** Wiederhergestellte Kalender zeigen den Namen des Auftrags, wiederhergestellte Adressbücher das URL-Segment (`restored-<Datum>-<Name>-<ID>`).
+- Serien mit Ausnahmen (`RECURRENCE-ID`), Aufgaben im selben Kalender, Umlaute und ein 300-KiB-Kontaktfoto wurden wiederhergestellt und zurückgelesen; Einträge und ETags der Originalsammlung waren danach unverändert.
 
 ## Fehlerbehebung
 

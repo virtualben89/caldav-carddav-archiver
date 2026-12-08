@@ -40,7 +40,7 @@ Threat note: `impersonate` gives full (read **and write**) access to every mailb
 
 ## Mailcow
 
-Sources: mailcow API docs <https://docs.mailcow.email/manual-guides/mailcow-UI/u_e-mailcow_ui-api/>, OpenAPI spec <https://raw.githubusercontent.com/mailcow/mailcow-dockerized/master/data/web/api/openapi.yaml>, and the PHP code `data/web/json_api.php`, `data/web/inc/sessions.inc.php`, `data/web/inc/functions.mailbox.inc.php`, `data/web/inc/functions.app_passwd.inc.php`, `data/web/sogo-auth.php` in <https://github.com/mailcow/mailcow-dockerized>. **Not tested against a real Mailcow** (no access yet); the archiver's tests use a mock (`internal/provider/mailcowtest`) built from these sources.
+Sources: mailcow API docs <https://docs.mailcow.email/manual-guides/mailcow-UI/u_e-mailcow_ui-api/>, OpenAPI spec <https://raw.githubusercontent.com/mailcow/mailcow-dockerized/master/data/web/api/openapi.yaml>, and the PHP code `data/web/json_api.php`, `data/web/inc/sessions.inc.php`, `data/web/inc/functions.mailbox.inc.php`, `data/web/inc/functions.app_passwd.inc.php`, `data/web/sogo-auth.php` in <https://github.com/mailcow/mailcow-dockerized>. Verified against a real instance (see [below](#verified-against-mailcow-dockerized-2026-11b)); the unit tests use a mock (`internal/provider/mailcowtest`), the opt-in suite `make test-mailcow` the real server.
 
 ### API key
 
@@ -68,12 +68,34 @@ There is **no documented, supported mechanism** for one credential to read every
 
 Therefore Mailcow supports **app-password mode only**; the UI disables the service-account option for Mailcow servers and explains why.
 
-### To verify later against a real Mailcow
+### Verified against mailcow-dockerized 2026-11b
 
-1. Read-only key: `GET /api/v1/get/mailbox/all` shape (esp. `active` vs `active_int`, `attributes` types) and the `{}` empty case.
-2. Error texts and status codes for wrong key, IP not in the allow list, and whether fail2ban triggers after a few failures.
-3. DAV with an app password restricted to "DAV": `/.well-known/caldav` and `/.well-known/carddav` redirects, `current-user-principal` from `/SOGo/dav/<mailbox>/`, discovery of `Calendar/personal` and `Contacts/personal`, sync-collection support.
-4. That a mailbox with `active=2` indeed refuses DAV logins, and shared mailboxes (`attributes.shared=1`) can or cannot be archived.
+Tested on 2026-12-08 against mailcow-dockerized `2026-11b` (commit `4721f2e`, `ghcr.io/mailcow/sogo:5.12.13-1`, `phpfpm:8.2.36-1`, `nginx:1.30.7-1`), with the archiver's Docker image and `make test-mailcow` (`internal/restore/mailcow_integration_test.go`, build tags `integration,mailcow`, never in CI; reads the keys and app passwords from a local test stack).
+
+**Least-privilege setup**
+
+1. A **read-only** API key (`API_KEY_READ_ONLY` in `mailcow.conf`, or an administrator's API card with access *Read-Only*), with `API_ALLOW_FROM` / the allowed IPs set to the archiver's address. It is sufficient: the archiver only calls `GET /api/v1/get/mailbox/all`; a write call with it answers `403 API read/write access denied`.
+2. Per mailbox an **app password with only the protocol DAV** (`dav_access`). It authenticates only its own mailbox (another mailbox's calendar is a `404`, its home lists nothing).
+3. TLS: a certificate with a SAN (Let's Encrypt, or your own CA via the server's *CA certificate* field). mailcow's auto-generated self-signed certificate has **only a CN, no SAN**; Go refuses that even when the certificate is trusted ("certificate relies on legacy Common Name field"). Replace it, or as a last resort tick *skip TLS verification* for that server (the test stack does so).
+
+**API findings**
+
+- `GET /api/v1/get/mailbox/all` returns a plain array (no pagination) with `active` and `active_int` as numbers, `attributes` as an object of strings (`shared`, `dav_access`, `sogo_access`, `force_tfa`, `tls_enforce_*`, …), quota fields (`quota`, `quota_used`, `percent_in_use`, `messages`) and `last_*_login`. The archiver reads `username`, `name`, `domain`, `active_int`/`active`, `attributes.shared`; everything else is ignored.
+- `active=2` (login disabled): listed as inactive; DAV with its app password answers `401`. Deleting a mailbox removes it from the list, so the daily provider check reports the archived account as removed.
+- Errors as documented: wrong key `401 {"type":"error","msg":"authentication failed"}`, unknown route `404 route not found`, read-only write `403`, IP not allowed `401 api access denied for ip <ip>` (from an address outside `API_ALLOW_FROM`). **Without** an `X-API-Key` header mailcow answers `200` with an **empty body**; the archiver treats that as "API key not received" (it used to look like "no mailboxes" and would have flagged every account as removed).
+- The per-domain variant `/api/v1/get/mailbox/all/<unknown domain>` returns all mailboxes (unchanged).
+
+**DAV findings (SOGo 5.12.13)**
+
+- `/.well-known/caldav` and `/.well-known/carddav` answer `301` to `/SOGo/dav/` — with the **basic-auth credentials copied into the `Location` URL** (`https://user:password@host/SOGo/dav/`). Accounts imported by the wizard use the principal hint `/SOGo/dav/<mailbox>/` and do not touch well-known; when a redirect is followed, the archiver drops user info from URLs and never puts a `Location` into errors or logs. Be careful with proxies or tools that log redirect targets.
+- `current-user-principal` is `/SOGo/dav/<mailbox>` (no trailing slash), homes `…/Calendar/` and `…/Contacts/`. The home also lists `personal.ics` / `personal.xml` (not collections; ignored).
+- **The personal calendar reports `resourcetype` calendar *and* `schedule-outbox`**; earlier versions of the archiver skipped it as an outbox, so only additional calendars were archived. Fixed: inbox/outbox are skipped only when they are not calendars. After updating, the next sync archives the personal calendar in full.
+- `Contacts/<domain>/` is the domain's **global address list** (every mailbox as a vCard, `sync-collection` → `400`, `addressbook-query` → `501`). It is not user data and is skipped for mailcow servers (an archived copy from an older version is marked deleted, its data kept).
+- `sync-collection` works for personal and created collections; the token is a number. An unknown or invalid token falls back to a full listing without false deletions or new versions. Create/modify/delete of events, tasks, contacts, a recurring series with an override, umlauts and a 300 KiB contact photo sync correctly; the deletion guard holds back mass deletions.
+- A wrong app password gives `401` (one attempt per sync; no automatic retries). mailcow's netfilter bans an IP after repeated failed logins (`get/fail2ban`: 10 attempts within 600 s, ban 1800 s); a disabled or wrong credential should therefore be fixed rather than left running.
+- No rate limiting (`429`) or `5xx` from `/SOGo/dav` or `/api` was seen during the test runs (bursts of back-to-back requests, one account at a time); the archiver's per-server concurrency limit, timeouts and the restore's 5xx retries apply unchanged.
+
+**Not verified:** calendars or address books shared by another user (SOGo sharing is managed in the SOGo web UI, not via DAV ACLs or the mailcow API; discovery skips collections marked `subscribed`, but whether SOGo marks subscriptions that way was not checked), and the behaviour of shared mailboxes (`attributes.shared` = `"1"`; none existed on the test instance).
 
 ## Error categories
 
