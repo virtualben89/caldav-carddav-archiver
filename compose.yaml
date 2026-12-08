@@ -46,7 +46,7 @@ services:
       - /tmp
 
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: archiver
