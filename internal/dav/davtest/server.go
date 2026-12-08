@@ -354,6 +354,9 @@ func (s *Server) mkcol(w http.ResponseWriter, method, path string, body []byte) 
 		}
 	case method == "MKCOL" && strings.HasPrefix(path, "/dav/card/") && strings.Contains(mb.Set.Prop.ResourceType.Inner, "addressbook"):
 		c.Kind, c.Desc = "addressbook", mb.Set.Prop.CardDesc
+		if s.SOGo { // SOGo 5.12 keeps neither displayname nor description of an extended MKCOL
+			c.Name, c.Desc = path, ""
+		}
 	default:
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return

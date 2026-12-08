@@ -388,6 +388,46 @@ func TestRestoreResumeAfterCrash(t *testing.T) {
 	e.onlySafeWrites()
 }
 
+// SOGo drops the description of an extended MKCOL, so a resumed address
+// book job must not depend on finding its marker there.
+func TestRestoreResumeAddressBookSOGo(t *testing.T) {
+	e := setup(t, "")
+	e.dav.SOGo = true
+	ctx := context.Background()
+	e.dav.Put(cardHref, "c1.vcf", card("c1", "Zoë"))
+	e.dav.Put(cardHref, "c2.vcf", card("c2", "Max"))
+	e.sync()
+	id, plan, err := e.eng.Create(ctx, "admin", restore.Request{CollectionID: e.collection(cardHref)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Interrupted after the collection was recorded and c1 was written.
+	j, _ := e.st.RestoreJob(ctx, id)
+	c, _ := e.eng.Client(mustAccount(t, e), mustServer(t, e))
+	w, _ := c.NewWriter(ctx, "")
+	href, err := w.CreateCollection(ctx, "addressbook", j.CollectionSegment, davProps(j))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Put(ctx, href, plan.Items[0].Name, []byte(card("c1", "Zoë"))); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.MarkCreateAttempted(ctx, id)
+	_ = e.st.SetRestoreCollection(ctx, id, href)
+	_ = e.st.StartRestoreJob(ctx, id)
+	open, _ := e.st.OpenRestoreItems(ctx, id)
+	open[0].Status = store.ItemAttempted
+	_ = e.st.UpdateRestoreItem(ctx, open[0])
+
+	if err := e.eng.RunJob(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ = e.st.RestoreJob(ctx, id); j.Status != store.JobDone || j.Written != 2 || j.CollectionHref != href || len(e.dav.Members(href)) != 2 {
+		t.Fatalf("resumed job %+v", j)
+	}
+	e.onlySafeWrites()
+}
+
 func TestRestoreCancelAndFailures(t *testing.T) {
 	e := setup(t, "")
 	ctx := context.Background()

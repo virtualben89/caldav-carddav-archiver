@@ -132,6 +132,29 @@ func (w *Writer) CreateCollection(ctx context.Context, kind, segment string, p C
 	return "", &WriteError{Method: method, Path: href, Code: code, Condition: condition(code, data)}
 }
 
+// Reclaim marks <home>/<segment>/ as created by this writer without asking
+// the server. Only for a resumed job whose href was recorded after the
+// server confirmed the creation; it must equal href (SOGo drops the
+// addressbook-description of extended MKCOL, so Adopt cannot be used there).
+func (w *Writer) Reclaim(kind, segment, href string) error {
+	home, err := w.home(kind)
+	if err != nil {
+		return err
+	}
+	if !segmentRE.MatchString(segment) {
+		return errors.New("invalid reclaim request")
+	}
+	want, err := w.c.Canonical(strings.TrimRight(home, "/") + "/" + segment + "/")
+	if err != nil {
+		return err
+	}
+	if got, err := w.c.Canonical(href); err != nil || got != want {
+		return fmt.Errorf("recorded collection %q is not %q", href, want)
+	}
+	w.own(want, kind)
+	return nil
+}
+
 // Adopt accepts an existing collection as created by this restore, but only
 // if its description carries marker (used when resuming a job whose creation
 // request was sent but whose result was lost).

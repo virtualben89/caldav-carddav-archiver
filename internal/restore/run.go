@@ -215,7 +215,7 @@ func (e *Engine) execute(ctx context.Context, job *store.RestoreJob, tgt store.A
 	job.CollectionHref = href
 	for _, sp := range job.Splits { // resumed job: its split calendars exist already
 		if sp.Href != "" {
-			if _, err := w.Adopt(ctx, dav.KindCalendar, sp.Segment, e.marker(job.ID)); err != nil {
+			if err := w.Reclaim(dav.KindCalendar, sp.Segment, sp.Href); err != nil {
 				return store.JobFailed, "the " + sp.Component + " collection " + sp.Href + " cannot be adopted: " + err.Error()
 			}
 		}
@@ -288,13 +288,13 @@ func (e *Engine) execute(ctx context.Context, job *store.RestoreJob, tgt store.A
 // collection creates the job's collection, or adopts it when resuming.
 func (e *Engine) collection(ctx context.Context, w *dav.Writer, job *store.RestoreJob) (string, error) {
 	marker := e.marker(job.ID)
-	if job.CollectionHref != "" || job.CreateAttempted {
+	if job.CollectionHref != "" { // recorded after the server confirmed the creation
+		return job.CollectionHref, w.Reclaim(job.CollectionKind, job.CollectionSegment, job.CollectionHref)
+	}
+	if job.CreateAttempted {
 		href, err := w.Adopt(ctx, job.CollectionKind, job.CollectionSegment, marker)
-		if err == nil || job.CollectionHref != "" {
-			if err == nil && job.CollectionHref == "" {
-				err = e.st.SetRestoreCollection(ctx, job.ID, href)
-			}
-			return href, err
+		if err == nil {
+			return href, e.st.SetRestoreCollection(ctx, job.ID, href)
 		}
 		// the first attempt did not create it: create below
 	}
