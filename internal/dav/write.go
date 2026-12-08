@@ -19,7 +19,9 @@ import (
 // Writer is the package's only write path (used by restore). It can create
 // a new collection directly below a discovered home set (MKCALENDAR or
 // extended MKCOL) and store new members in collections it created, always
-// with If-None-Match: * so nothing existing is ever overwritten. It has no
+// with If-None-Match: *. Some servers ignore that header (SOGo 5.12
+// overwrites), so the real guarantee is that it only writes into collections
+// it created itself and the planner gives every member a unique name. It has no
 // DELETE, PROPPATCH or unconditional PUT, and every URL is derived from the
 // discovered homes, never taken from user input.
 type Writer struct {
@@ -165,7 +167,8 @@ func validName(n string) bool {
 }
 
 // Put stores data as a new member name of a collection this writer created,
-// with If-None-Match: * (412 if the name is taken). It returns the ETag.
+// with If-None-Match: * (412 if the name is taken; SOGo overwrites instead,
+// which can only hit this restore's own earlier write). It returns the ETag.
 func (w *Writer) Put(ctx context.Context, collection, name string, data []byte) (string, error) {
 	kind, ok := w.kindOf(collection)
 	if !ok {
