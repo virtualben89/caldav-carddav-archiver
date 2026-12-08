@@ -126,7 +126,7 @@ func TestDispatcherSlowChannel(t *testing.T) {
 
 	release := make(chan struct{})
 	var slowCalls atomic.Int32
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		slowCalls.Add(1)
 		select { // hangs until the test is done (the sender's timeout is longer)
 		case <-release:
@@ -136,7 +136,7 @@ func TestDispatcherSlowChannel(t *testing.T) {
 	defer slow.Close()
 	defer close(release)
 	fastGot := make(chan string, 10)
-	fast := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fast := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		fastGot <- string(b)
 	}))

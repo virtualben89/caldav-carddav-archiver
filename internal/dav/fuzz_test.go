@@ -33,7 +33,7 @@ func addFixtures(f *testing.F) {
 // depth limit holds.
 func FuzzParseMultistatus(f *testing.F) {
 	addFixtures(f)
-	f.Fuzz(func(t *testing.T, body []byte) {
+	f.Fuzz(func(_ *testing.T, body []byte) {
 		ms, err := parseMultistatus(body)
 		if err != nil {
 			return

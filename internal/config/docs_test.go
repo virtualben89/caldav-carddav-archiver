@@ -30,7 +30,7 @@ func TestEnvDocs(t *testing.T) {
 	}
 	row := regexp.MustCompile("(?m)^\\| `(ARCHIVER_[A-Z0-9_]+)` \\|")
 	for _, doc := range []string{"../../README.md", "../../README.de.md"} {
-		b, err := os.ReadFile(doc)
+		b, err := os.ReadFile(doc) //nolint:gosec // fixed README paths
 		if err != nil {
 			t.Fatal(err)
 		}

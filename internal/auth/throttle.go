@@ -18,7 +18,7 @@ type Throttle struct {
 	MaxBlock time.Duration
 }
 
-// DefaultThrottle: 15 min window, 5 free failures, 15 min maximum block.
+// DefaultThrottle is a 15 min window, 5 free failures, 15 min maximum block.
 var DefaultThrottle = Throttle{Window: 15 * time.Minute, Free: 5, MaxBlock: 15 * time.Minute}
 
 // MaxTracked bounds the failures per key that matter (beyond it the block

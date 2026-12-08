@@ -13,7 +13,7 @@ import (
 // path segment (also used for restore resource names), and the allocator
 // never hands out a name twice.
 func FuzzSafeName(f *testing.F) {
-	for _, s := range []string{"../../etc/passwd", "a/b\\c", "..", " . ", "CON.ics", "evil‮gnp.ics", "\x00\x01",
+	for _, s := range []string{"../../etc/passwd", "a/b\\c", "..", " . ", "CON.ics", "evil\u202egnp.ics", "\x00\x01",
 		strings.Repeat("ä", 100), "ok-name_1@x.(y)+z", "\xff\xfe", "x.", "COM1"} {
 		f.Add(s)
 	}
