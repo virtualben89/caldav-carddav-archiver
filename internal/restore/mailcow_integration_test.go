@@ -370,6 +370,8 @@ func TestMailcow(t *testing.T) {
 	}
 
 	// 9. Restore on SOGo. A live meeting first (baseline for scheduling side effects).
+	// Each run leaves one invitation mail in bob's INBOX and, from the cleanup
+	// of bob's copy, one decline in alice's (SOGo ignores Schedule-Reply: F).
 	bobCal := home(bob, "Calendar") + "personal/"
 	bobBefore, msgBefore := mc.etags(bob, bobCal), mc.messages(bob.email)
 	mc.put(alice, cal+"m1.ics", ics, ev("m1", "Meeting", "ORGANIZER:mailto:"+alice.email+"\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:"+bob.email+"\r\n"))
