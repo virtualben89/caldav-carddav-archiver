@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -394,6 +395,9 @@ func (e *Engine) writeItem(ctx context.Context, w *dav.Writer, job *store.Restor
 		data := raw
 		if calendar && job.StripScheduling {
 			data = StripScheduling(data)
+			if strings.Contains(col, "/SOGo/dav/") { // mailcow and other SOGo servers
+				data = DetachOrganizer(data)
+			}
 		}
 		if it.NewUID != "" {
 			data, _ = RewriteUID(data, it.UID, it.NewUID)
