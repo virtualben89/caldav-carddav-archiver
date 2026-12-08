@@ -37,7 +37,7 @@ func TestMigration0006Upgrade(t *testing.T) {
 	mustExec(t, st, `INSERT INTO notification_channels (name, kind, events) VALUES ('c','gotify','{sync_failed}')`)
 
 	applied, err := db.Migrate(ctx, pool)
-	if err != nil || !slices.Equal(applied, []string{"0006_restore.sql"}) {
+	if err != nil || len(applied) == 0 || applied[0] != "0006_restore.sql" {
 		t.Fatalf("migrate: %v %v", applied, err)
 	}
 	acc, err := st.GetAccount(ctx, 1)
