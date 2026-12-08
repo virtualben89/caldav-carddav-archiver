@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### Features
+
+* M7 hardening, performance and open items ([#15](https://github.com/virtualben89/caldav-carddav-archiver/issues/15)) ([b2f6079](https://github.com/virtualben89/caldav-carddav-archiver/commit/b2f6079209723b26cff82fe55546521f8d3e42fa))
+
 ## [0.7.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.6.0...v0.7.0) (2026-12-06)
 
 
