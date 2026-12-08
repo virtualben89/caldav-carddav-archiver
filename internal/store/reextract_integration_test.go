@@ -53,6 +53,13 @@ func TestReextract(t *testing.T) {
 	if !start.Equal(time.Date(2026, 1, 5, 8, 0, 0, 0, time.UTC)) || !hit {
 		t.Fatalf("after re-extraction: start %v, 5th occurrence matched %v", start, hit)
 	}
+	// The date filter reads item_occ, which the occ update trigger refreshed.
+	from, to := time.Date(2026, 2, 2, 7, 0, 0, 0, time.UTC), time.Date(2026, 2, 2, 9, 0, 0, 0, time.UTC)
+	res, err := f.st.Search(ctx, Viewer{Admin: true}, SearchQuery{Kind: "event", From: &from, To: &to})
+	must(t, err)
+	if len(res.Hits) != 1 || res.Hits[0].Title != "Old weekly" {
+		t.Fatalf("date filter after re-extraction: %+v", res.Hits)
+	}
 	if _, done, _ := f.st.ReextractState(ctx); !done {
 		t.Fatal("not recorded as done")
 	}

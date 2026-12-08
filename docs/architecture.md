@@ -198,7 +198,7 @@ The syncer needed no logic change: `MarkItemsDeleted` opens an interval in the s
 
 - Store API `Search(ctx, Viewer, SearchQuery)`; every query carries the `visible` RBAC predicate. Account and collection filters are additional `AND` conditions, so a foreign id simply yields no rows (no 404/200 difference to probe). The select boxes are filled from `VisibleAccounts` / `VisibleAllCollections`; the collection select lists all visible collections (no-JS fallback) and htmx narrows it to the chosen account (`GET /search/collections`).
 - Full text over the generated `item_versions.search` (`simple` + `archive_fold`). A query of plain words (letters/digits only) becomes `to_tsquery('simple', archive_fold('w1 & w2 & w3:*'))` (prefix on the last word); everything else goes through `websearch_to_tsquery` (phrases, `OR`, `-x`). User text is always a bind parameter; the SQL text is assembled from constants only, and the `to_tsquery` input cannot carry operators because terms are restricted to letters/digits.
-- Ranking `ts_rank_cd`, ties by the matched version's `fetched_at` (newest first), then item id.
+- Ranking `ts_rank` (`ts_rank_cd` was ~12x slower per hit on large result sets), ties by the matched version's `fetched_at` (newest first), then item id.
 - Scope "current" joins the current version; scope "all" joins every version and keeps per item the best-ranked (then newest) version with `DISTINCT ON`; the hit links to that version and shows "matched in version N of M".
 - Date range `[from, to + 1 day)` in `ARCHIVER_TIMEZONE`: an event/task matches if `coalesce(dtstart, due) < to` and `coalesce(dtend, due, dtstart) >= from`; contacts are never date-filtered (the UI says so). Since M7 any occurrence of a recurring event counts (see "Implemented in M7").
 - Trigram fallback: only if FTS found nothing, the query consists of plain words (explicit phrase/OR/exclusion syntax is respected, not loosened) and at least one word has ≥ 3 runes. Each such word must appear as a substring (`LIKE`) or similar word (`<%`, `word_similarity` ≥ 0.6) in `archive_trgm_doc(…)`; ranking by `word_similarity`. Without `pg_trgm` (`to_regclass('item_versions_trgm_idx')` is NULL) the fallback is off and `serve` logs one INFO line at startup.
@@ -329,6 +329,7 @@ Hardening, performance and open items. Security review: [security-review.md](sec
 | `0009_occurrences` | `item_versions.occ` tstzmultirange + GiST | occurrences of events/tasks for the date filter; existing rows get the old single-range semantics, then a one-time background re-extraction (`extract_version`) |
 | `0010_collection_stats` | `collection_stats` + statement-level triggers | item/deleted/version counts per collection, maintained in the writing transaction |
 | `0011_metric_totals` | `metric_totals (name, labels, value)` | persistent metric counters, backfilled from existing data |
+| `0012_item_occ` | `item_occ (item_id, yr, occ)` + GiST, triggers on `items` / `item_versions` | occurrences of the current version per UTC year for a fast date filter (the GiST bounds of a long series match every date) |
 
 ### Decisions
 

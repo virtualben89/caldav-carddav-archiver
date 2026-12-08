@@ -99,7 +99,10 @@ func (s *Store) Search(ctx context.Context, v Viewer, q SearchQuery) (SearchResu
 	q.Page = min(max(q.Page, 1), SearchMaxTotal/SearchPageSize)
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		// JIT compilation costs ~100 ms per search and never pays off here.
-		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true), set_config('jit', 'off', true)`, searchTimeout); err != nil {
+		// Custom plans: after five runs of a cached statement Postgres may pick a
+		// generic plan that cannot see the dates/words (seq scans, 0.2 s -> 1 s).
+		if _, err := tx.Exec(ctx, `SELECT set_config('statement_timeout', $1, true), set_config('jit', 'off', true),
+			set_config('plan_cache_mode', 'force_custom_plan', true)`, searchTimeout); err != nil {
 			return err
 		}
 		if err := runSearch(ctx, tx, v, q, ModeFTS, &res); err != nil || res.Total > 0 {
@@ -143,7 +146,7 @@ func snippetSQL(tsq string) string {
 const snippetDoc = `concat_ws(' · ', v.summary, v.location, v.fn, v.org, nullif(archive_join(v.emails), ''), v.description,
 	nullif(archive_join(v.categories), ''))`
 
-const trgmDoc = `archive_trgm_doc(v.summary, v.location, v.fn, v.org, v.emails)`
+const trgmDoc = `v.trgm_doc` // stored archive_trgm_doc(...), migration 0013
 
 // buildSearch returns the "hits" CTE (item, matched version, rank, fetch
 // time) and the snippet expression for page rows. User input only ever
@@ -180,7 +183,8 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 			tsq = `websearch_to_tsquery('simple', archive_fold(` + arg(text) + `))`
 		}
 		where = append(where, `v.search @@ `+tsq)
-		rank = `ts_rank_cd(v.search, ` + tsq + `)`
+		// ts_rank, not ts_rank_cd: cover density costs ~12x more per hit (1 s for 50k hits).
+		rank = `ts_rank(v.search, ` + tsq + `)`
 		snippet = snippetSQL(tsq)
 		title = `ts_headline('archive_hl', coalesce(v.summary, v.fn, ''), ` + tsq + `, ` + hlAllOptions + `)`
 	}
@@ -198,8 +202,14 @@ func buildSearch(v Viewer, q SearchQuery, mode string) (cte, snippet, title stri
 	}
 	// Any occurrence (series expanded at extraction, see migration 0009)
 	// overlapping [From, To); contacts have no dates and pass.
+	// Current versions go through item_occ (migration 0012, hashed subplan).
 	if q.From != nil || q.To != nil {
-		where = append(where, `(i.kind = 'contact' OR v.occ && tstzrange(`+arg(q.From)+`::timestamptz, `+arg(q.To)+`::timestamptz, '[)'))`)
+		rng := `tstzrange(` + arg(q.From) + `::timestamptz, ` + arg(q.To) + `::timestamptz, '[)')`
+		if q.AllVersions {
+			where = append(where, `(i.kind = 'contact' OR v.occ && `+rng+`)`)
+		} else {
+			where = append(where, `(i.kind = 'contact' OR i.id IN (SELECT o.item_id FROM item_occ o WHERE o.occ && `+rng+`))`)
+		}
 	}
 	join, distinct, order := `v.id = i.current_version_id`, ``, ``
 	if q.AllVersions {
@@ -234,6 +244,13 @@ func runSearch(ctx context.Context, tx pgx.Tx, v Viewer, q SearchQuery, mode str
 	totalSQL := "0::bigint"
 	if text {
 		totalSQL = "count(*) OVER ()"
+	} else if q.From != nil || q.To != nil {
+		// The date filter matches all contacts (~15% of items); the planner then
+		// hash-joins every version (seq scan of the largest table, 0.3-0.9 s)
+		// instead of fetching the matching ones by key (0.1 s).
+		if _, err := tx.Exec(ctx, `SELECT set_config('enable_hashjoin', 'off', true)`); err != nil {
+			return err
+		}
 	}
 	n := len(args)
 	args = append(args, SearchPageSize, (q.Page-1)*SearchPageSize)

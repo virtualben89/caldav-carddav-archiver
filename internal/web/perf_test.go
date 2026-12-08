@@ -69,6 +69,10 @@ func TestPerf(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = admin.Close(ctx) }()
+		// The test server and background goroutines still hold sessions; TEMPLATE needs none.
+		if _, err := admin.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", db); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{keep}.Sanitize()+" TEMPLATE "+pgx.Identifier{db}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +138,7 @@ func TestPerf(t *testing.T) {
 	measure("collection items, page 60", admin, "GET", fmt.Sprintf("/archive/collections/%d?page=60", bigCol), nil)
 	measure("collection items, title filter", admin, "GET", fmt.Sprintf("/archive/collections/%d?q=Budget", bigCol), nil)
 	measure("search common word (admin)", admin, "GET", "/search?q=Besprechung", nil)
-	measure("search common word (user)", user, "GET", "/search?q=Besprechung", nil)
+	measure("search common word (user)", user, "GET", "/search?q=Termin", nil) // the user's accounts hold no "Besprechung"
 	measure("search rare word", admin, "GET", "/search?q=Zahnarztpraxis", nil)
 	measure("search prefix", admin, "GET", "/search?q=Bespr", nil)
 	measure("search phrase", admin, "GET", "/search?q=%22Notizen+zu+Budget%22", nil)
@@ -206,7 +210,7 @@ func seedLarge(t *testing.T, st *store.Store, n int, userID int64) {
 			CASE WHEN g % 5 = 0 THEN 'contact' ELSE 'event' END, now() - interval '2 years'
 		FROM generate_series(1, $1::int) g`, n)
 	// versions: 1..5 per item (avg 3), fetched over the last two years.
-	exec(`INSERT INTO item_versions (item_id, version_no, sha256, raw, fetched_at, summary, description, location, dtstart, dtend, rrule, fn, emails, org)
+	exec(`INSERT INTO item_versions (item_id, version_no, sha256, raw, fetched_at, summary, description, location, dtstart, dtend, rrule, fn, emails, org, occ)
 		SELECT i.id, v, sha256(convert_to(i.id || '-' || v, 'UTF8')),
 			CASE WHEN i.kind = 'contact' THEN
 				E'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:' || i.uid || E'\r\nFN:' || x.fn || E'\r\nEMAIL:person' || i.id || E'@example.com\r\nORG:' || x.w1 || E' GmbH\r\nEND:VCARD\r\n'
@@ -227,14 +231,14 @@ func seedLarge(t *testing.T, st *store.Store, n int, userID int64) {
 			CASE WHEN i.id % 10 = 1 THEN 'FREQ=WEEKLY;BYDAY=MO' WHEN i.id % 10 = 2 THEN 'FREQ=WEEKLY;COUNT=20' END,
 			CASE WHEN i.kind = 'contact' THEN x.fn END,
 			CASE WHEN i.kind = 'contact' THEN ARRAY['person' || i.id || '@example.com'] ELSE '{}' END,
-			CASE WHEN i.kind = 'contact' THEN x.w1 || ' GmbH' END
+			CASE WHEN i.kind = 'contact' THEN x.w1 || ' GmbH' END,
+			CASE WHEN i.kind = 'event' THEN tstzmultirange(tstzrange(x.st AT TIME ZONE 'Europe/Berlin', (x.st + interval '1 hour') AT TIME ZONE 'Europe/Berlin', '[]')) END
 		FROM items i CROSS JOIN generate_series(1, 5) v, w,
 		LATERAL (SELECT w.w[1 + (i.id * 7 + v) % 24] AS w1, w.w[1 + (i.id * 13 + v * 3) % 24] AS w2,
 			w.w[1 + (i.id * 7 + v) % 24] || ' ' || w.w[1 + (i.id * 13 + v * 3) % 24] || ' ' || i.id AS summary,
 			w.w[1 + (i.id * 5) % 24] || ' Person ' || i.id AS fn,
 			timestamp '2024-06-03 08:00' + make_interval(days => (i.id % 1100)::int, hours => (i.id % 9)::int) AS st) x
 		WHERE v <= 1 + i.id % 5`)
-	exec(`UPDATE item_versions SET occ = tstzmultirange(tstzrange(dtstart, dtend, '[]')) WHERE dtstart IS NOT NULL`)
 	exec(`UPDATE items SET current_version_id = m.id FROM (SELECT DISTINCT ON (item_id) item_id, id FROM item_versions
 		ORDER BY item_id, version_no DESC) m WHERE m.item_id = items.id`)
 	exec(`WITH d AS (UPDATE items SET deleted_at = now() - make_interval(days => (id % 300)::int) WHERE id % 20 = 0 RETURNING id, deleted_at)
