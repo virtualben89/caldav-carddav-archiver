@@ -15,7 +15,8 @@
     <D:propstat>
       <D:status>HTTP/1.1 200 OK</D:status>
       <D:prop>
-        <D:resourcetype><D:collection/><a:calendar/><a:schedule-calendar/></D:resourcetype>
+        <!-- as sent by SOGo 5.12.13 (mailcow 2026-11b): the personal calendar is also the schedule outbox -->
+        <D:resourcetype><D:collection/><calendar xmlns="urn:ietf:params:xml:ns:caldav"/><vevent-collection xmlns="http://groupdav.org/"/><vtodo-collection xmlns="http://groupdav.org/"/><schedule-outbox xmlns="urn:ietf:params:xml:ns:caldav"/></D:resourcetype>
         <D:displayname>Personal Calendar</D:displayname>
         <a:calendar-description>Mein Kalender</a:calendar-description>
         <c:calendar-color>#AAAAAAFF</c:calendar-color>

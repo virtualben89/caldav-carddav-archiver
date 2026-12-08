@@ -37,7 +37,7 @@ type Server struct {
 	// Write support (restore). Every non-read request is logged in Writes.
 	Writes      []Write
 	ReadOnly    bool // MKCALENDAR/MKCOL/PUT answer 403, privileges are read-only
-	SOGo        bool // duplicate UID: 409 "Event UID already in use." instead of 403 no-uid-conflict
+	SOGo        bool // duplicate UID: 409 "Event UID already in use." instead of 403 no-uid-conflict; If-None-Match is ignored (overwrites, as SOGo 5.12)
 	PutFailures int  // the next N PUTs answer 503
 	// OneComponent: MKCALENDAR with more than one component and PUT of a
 	// component the calendar does not list answer 403 supported-calendar-component.
@@ -354,6 +354,9 @@ func (s *Server) mkcol(w http.ResponseWriter, method, path string, body []byte) 
 		}
 	case method == "MKCOL" && strings.HasPrefix(path, "/dav/card/") && strings.Contains(mb.Set.Prop.ResourceType.Inner, "addressbook"):
 		c.Kind, c.Desc = "addressbook", mb.Set.Prop.CardDesc
+		if s.SOGo { // SOGo 5.12 keeps neither displayname nor description of an extended MKCOL
+			c.Name, c.Desc = path, ""
+		}
 	default:
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -379,7 +382,7 @@ func (s *Server) putReq(w http.ResponseWriter, r *http.Request, path, data strin
 		http.Error(w, "no collection", http.StatusConflict)
 		return
 	}
-	if _, exists := c.items[path]; exists && r.Header.Get("If-None-Match") == "*" {
+	if _, exists := c.items[path]; exists && r.Header.Get("If-None-Match") == "*" && !s.SOGo {
 		http.Error(w, "exists", http.StatusPreconditionFailed)
 		return
 	}

@@ -149,6 +149,17 @@ func TestWriterSOGoAndPrivileges(t *testing.T) {
 	if _, err := w.Put(ctx, cal, "b.ics", []byte(ev)); !dav.UIDConflict(err) {
 		t.Fatalf("SOGo 409 UID conflict not detected: %v", err)
 	}
+	// A fresh writer (resumed job) reclaims only the recorded href below the home.
+	w2 := newWriter(t, srv, "/SOGo/dav/alice@example.com/")
+	if err := w2.Reclaim(dav.KindCalendar, "r-1", "/dav/cal/other/"); err == nil {
+		t.Fatal("reclaimed a foreign href")
+	}
+	if err := w2.Reclaim(dav.KindCalendar, "r-1", cal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.Put(ctx, cal, "c.ics", []byte(strings.Replace(ev, "e1", "e2", 1))); err != nil {
+		t.Fatal(err)
+	}
 	c, _ := newClient(t, srv.URL, "p")
 	if p, err := c.Privileges(ctx, "/dav/cal/"); err != nil || !slices.Contains(p, "bind") {
 		t.Fatalf("privileges %v %v", p, err)

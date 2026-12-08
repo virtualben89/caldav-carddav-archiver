@@ -242,6 +242,7 @@ func (s *Syncer) run(ctx context.Context, log *slog.Logger, acc store.Account, s
 	if err != nil {
 		return err
 	}
+	remote = slices.DeleteFunc(remote, func(c dav.Collection) bool { return provider.SkipCollection(srv.Kind, acc.Email, c.Href) })
 	stored, err := s.st.Collections(ctx, acc.ID)
 	if err != nil {
 		return err

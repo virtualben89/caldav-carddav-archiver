@@ -75,6 +75,16 @@ func TestStripScheduling(t *testing.T) {
 	}
 }
 
+func TestDetachOrganizer(t *testing.T) {
+	out := strings.ReplaceAll(DetachOrganizer(StripScheduling(recurring)), "\r\n ", "")
+	if strings.Contains(out, "\nORGANIZER") || !strings.Contains(out, "\r\nX-ARCHIVER-ORGANIZER;CN=\"Doe; John: Boss\";SCHEDULE-AGENT=CLIENT:mailto:boss@example.com\r\n") {
+		t.Fatalf("organizer:\n%s", out)
+	}
+	if !strings.Contains(out, "ATTENDEE;PARTSTAT=ACCEPTED;") || !strings.Contains(out, "ATTENDEE:mailto:me@example.com\r\n") {
+		t.Fatalf("attendees changed:\n%s", out)
+	}
+}
+
 func TestFoldUTF8(t *testing.T) {
 	s := "SUMMARY:" + strings.Repeat("ü", 60)
 	f := fold(s, "\r\n")

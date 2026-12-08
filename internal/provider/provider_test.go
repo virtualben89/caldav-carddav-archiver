@@ -131,6 +131,16 @@ func TestMailcowTolerantParsing(t *testing.T) {
 	}
 }
 
+// Real Mailcow (2026-11b) answers 200 with an empty body when the key
+// header is missing; that must not look like "no mailboxes".
+func TestMailcowEmptyBodyIsError(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	if _, err := mailcow(t, s.URL, key).ListAccounts(context.Background()); provider.KindOf(err) != provider.ErrUnauthorized {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestSizeLimit(t *testing.T) {
 	m := mailcowtest.New(key, "", mailcowtest.Generate(200, "x.example"))
 	defer m.Close()
@@ -211,6 +221,12 @@ func TestHelpers(t *testing.T) {
 	}
 	if _, err := provider.ServiceLogin(provider.KindMailcow, "a@x.de", "svc"); provider.KindOf(err) != provider.ErrNotSupported {
 		t.Fatal(err)
+	}
+	for href, skip := range map[string]bool{"/SOGo/dav/a@X.de/Contacts/x.de/": true, "/SOGo/dav/a@x.de/Contacts/personal/": false,
+		"/SOGo/dav/a@x.de/Calendar/x.de/": false, "/SOGo/dav/a@x.de/Contacts/y.de/": false} {
+		if provider.SkipCollection(provider.KindMailcow, "a@x.de", href) != skip || provider.SkipCollection(provider.KindGeneric, "a@x.de", href) {
+			t.Fatal(href)
+		}
 	}
 	if c := provider.Caps(provider.KindMailcow); c.ServiceAccount || !c.ListAccounts || !c.AppPasswords {
 		t.Fatal(c)

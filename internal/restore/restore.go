@@ -274,7 +274,8 @@ func (e *Engine) Plan(ctx context.Context, r Request) (*Plan, error) {
 		pi := PlanItem{RestoreJobItem: store.RestoreJobItem{ItemID: it.ItemID, VersionID: it.VersionID, Kind: it.Kind, UID: it.UID,
 			Title: it.Title, Deleted: it.Deleted, Name: names.Unique(export.SafeName(base), ext), Status: store.ItemPending}, Size: len(it.Raw)}
 		if it.UID != "" && uids[it.UID] {
-			pi.DupUID = true
+			// Assigned up front: SOGo does not reliably refuse a duplicate UID.
+			pi.DupUID, pi.NewUID = true, NewUID()
 			p.DupUIDs++
 		}
 		uids[it.UID] = true

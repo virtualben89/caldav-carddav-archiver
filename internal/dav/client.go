@@ -416,7 +416,8 @@ func classify(href string, p prop) (Collection, bool) {
 		CTag: strings.TrimSpace(p.CTag), SyncToken: strings.TrimSpace(p.SyncToken),
 	}
 	switch {
-	case rt.has(nsCalDAV, "schedule-inbox"), rt.has(nsCalDAV, "schedule-outbox"),
+	// SOGo (mailcow) marks the personal calendar as calendar AND schedule-outbox.
+	case (rt.has(nsCalDAV, "schedule-inbox") || rt.has(nsCalDAV, "schedule-outbox")) && !rt.has(nsCalDAV, "calendar"),
 		rt.has(nsCS, "notification"), rt.has(nsCS, "subscribed"):
 		return col, false
 	case rt.has(nsCalDAV, "calendar"):

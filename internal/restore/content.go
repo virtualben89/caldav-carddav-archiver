@@ -209,6 +209,21 @@ func StripScheduling(raw string) string {
 	return out
 }
 
+// DetachOrganizer renames ORGANIZER to X-ARCHIVER-ORGANIZER (value and
+// parameters kept). SOGo 5.12 ignores SCHEDULE-AGENT=CLIENT and still
+// writes the event into internal attendees' calendars (overwriting their
+// copy with the same UID); without an ORGANIZER it schedules nothing.
+func DetachOrganizer(raw string) string {
+	out, _ := transform(raw, func(stack []string, p parsed) (string, bool, bool) {
+		if p.name != "ORGANIZER" || len(stack) != 2 || stack[0] != "VCALENDAR" || !uidComponents[stack[1]] {
+			return "", false, false
+		}
+		p.name = "X-ARCHIVER-ORGANIZER"
+		return p.String(), false, true
+	})
+	return out
+}
+
 // HasScheduling reports whether an iCalendar object has an ORGANIZER or ATTENDEE
 // (preview: how many items scheduling stripping affects).
 func HasScheduling(raw string) bool {

@@ -70,6 +70,15 @@ func PrincipalURL(kind, email string) string {
 	return ""
 }
 
+// SkipCollection reports whether a discovered collection is not user data
+// and is not archived: mailcow's SOGo shows the domain's global address list
+// (every mailbox as a vCard, no sync-collection) as Contacts/<domain>/ in
+// every mailbox.
+func SkipCollection(kind, email, href string) bool {
+	d := domainOf(email)
+	return kind == KindMailcow && d != "" && strings.HasSuffix(strings.ToLower(strings.TrimRight(href, "/")), "/contacts/"+d)
+}
+
 // ServiceLogin formats the DAV login that lets the service account
 // serviceUser act as the account email.
 func ServiceLogin(kind, email, serviceUser string) (string, error) {

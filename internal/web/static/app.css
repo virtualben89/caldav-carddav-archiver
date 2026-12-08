@@ -107,6 +107,8 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .filters .grow input { width: 100%; }
 .filters fieldset legend { font-size: .85rem; color: var(--muted); }
 .filters select { max-width: 18rem; }
+/* date inputs render taller than selects in Chromium: one height for the row */
+.filters input:not([type=checkbox]):not([type=radio]), .filters select { box-sizing: border-box; height: 2.5rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin: 0 0 1rem; }
 .actions form.inline { margin: 0; }
 .export-form { max-width: 36rem; }
