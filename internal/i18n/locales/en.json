@@ -835,7 +835,7 @@
   "restore.mode_service_account": "Service account",
   "restore.no_credential": "No restore credential",
   "restore.test_failed_short": "test failed",
-  "restore.test_ok_short": "OK",
+  "restore.test_ok_short": "write permission reported",
   "restore.name": "Name of the new collection",
   "restore.name_hint": "Shown as the calendar / address book name. The URL is derived from it and made unique; nothing existing is reused.",
   "restore.options": "Options",
@@ -926,9 +926,9 @@
   "restore.cred_secret_hint": "Write-only. Leave empty to keep the stored password. Mailcow: an app password of the mailbox with DAV access.",
   "restore.cred_invalid": "This restore credential is incomplete (app password missing, or the server has no service account).",
   "restore.test": "Test write access",
-  "restore.test_hint": "Reads the home sets and the reported privileges. Creates nothing. Some servers (Stalwart) report full privileges even without write permission; the restore then fails with a clear error and creates nothing.",
+  "restore.test_hint": "Reads the home sets and the privileges the server reports. Creates nothing. The result is what the server reports, not a guarantee: Stalwart, for example, reports full privileges even without the permission to create collections; a restore then fails with a clear error and creates nothing.",
   "restore.test_failed": "Write access test failed",
-  "restore.test_ok": "The restore login may create collections.",
+  "restore.test_ok": "The server reports write permission for the restore login (not guaranteed: some servers report it without the right to create collections).",
   "restore.can_create": "may create",
   "restore.cannot_create": "no write access",
   "restore.err_empty": "Nothing to restore at this point in time.",
@@ -975,5 +975,7 @@
   "kindn.contact.other": "%d contacts",
   "kindn.other.one": "%d other",
   "kindn.other.other": "%d other",
-  "restore.guarantee_tech": "(Technically: PUT with If-None-Match: * into the new collection only.)"
+  "restore.guarantee_tech": "(Technically: PUT with If-None-Match: * into the new collection only.)",
+
+  "restore.split": "The server accepts only one component type per calendar: %s items were written to the additional new calendar “%s”"
 }

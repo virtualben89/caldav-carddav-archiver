@@ -100,6 +100,98 @@ func cmdRestore(ctx context.Context, args []string) error {
 	return printJob(ctx, a.st, id)
 }
 
+// accountRestoreCredential: archiver account restore-credential set|test|clear.
+// The secret is read like every other secret (no-echo prompt, stdin or
+// --secret-file), never from a flag value. All three actions are audited.
+func accountRestoreCredential(ctx context.Context, args []string) error {
+	action, args, err := sub(args, "set, test, clear")
+	if err != nil {
+		return err
+	}
+	desc := map[string]string{
+		"set": "Store the account's restore (write) credential. Mode app_password reads the secret from a\n" +
+			"no-echo prompt, stdin (first line) or --secret-file; service_account uses the server's service\n" +
+			"account and impersonates --username (default: the account's e-mail).",
+		"test":  "Check the restore credential: discovery and the privileges the server reports (creates nothing).",
+		"clear": "Remove the restore credential.",
+	}[action]
+	if desc == "" {
+		return errUsage
+	}
+	fs := newFlags("account restore-credential "+action+" --id N", desc)
+	id := fs.Int64("id", 0, "account ID (required)")
+	mode := fs.String("mode", "app_password", "app_password or service_account (set only)")
+	username := fs.String("username", "", "login (app_password) or impersonated user (service_account); default: the account's e-mail")
+	secretFile := fs.String("secret-file", "", "read the secret from this file instead of stdin (set, app_password)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id <= 0 || fs.NArg() > 0 {
+		fs.Usage()
+		return errors.New("--id is required")
+	}
+	if action == "set" && *mode != "app_password" && *mode != "service_account" {
+		return errors.New("--mode must be app_password or service_account")
+	}
+	secret := ""
+	if action == "set" && *mode == "app_password" {
+		if secret, err = readSecret(*secretFile, "Restore secret"); err != nil {
+			return err
+		}
+	}
+	a, err := setupDB(ctx, action != "clear")
+	if err != nil {
+		return err
+	}
+	defer a.close()
+	acc, err := a.st.GetAccount(ctx, *id)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "clear":
+		if err := a.st.SetRestoreCredential(ctx, actorCLI, a.box, *id, "", "", ""); err != nil {
+			return err
+		}
+		fmt.Printf("restore credential of account %d removed\n", *id)
+		return nil
+	case "set":
+		user := strings.TrimSpace(*username)
+		if user == "" {
+			user = acc.Email
+		}
+		if len(user) > 254 {
+			return errors.New("--username too long")
+		}
+		err := a.st.SetRestoreCredential(ctx, actorCLI, a.box, *id, *mode, user, secret)
+		if errors.Is(err, store.ErrInvalid) {
+			return errors.New("invalid credential (service_account needs a service account stored on the server)")
+		} else if err != nil {
+			return err
+		}
+		fmt.Printf("restore credential of account %d stored (%s, %s)\n", *id, *mode, user)
+		return nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	homes, err := a.restorer(a.syncer()).TestWrite(tctx, *id)
+	cancel()
+	if aerr := store.Audit(ctx, a.st.Pool, actorCLI, "account.restore_test", "account", strconv.FormatInt(*id, 10),
+		map[string]any{"ok": err == nil, "homes": len(homes)}); aerr != nil {
+		return aerr
+	}
+	for _, h := range homes {
+		fmt.Printf("%-11s %s  privileges: %s\n", h.Kind, h.Href, strings.Join(h.Privileges, ","))
+	}
+	if errors.Is(err, restore.ErrNoCred) {
+		return errors.New("the account has no restore credential")
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println("ok: the server reports write permission (not guaranteed: some servers, e.g. Stalwart, report it even without the right to create collections)")
+	return nil
+}
+
 func printPlan(p *restore.Plan) {
 	j := p.Job
 	at := "version"
@@ -160,6 +252,9 @@ func printJob(ctx context.Context, st *store.Store, id int64) error {
 	}
 	fmt.Printf("job %d: %s  total %d, written %d, failed %d, skipped %d\n", j.ID, j.Status, j.Total, j.Written, j.Failed, j.Skipped)
 	fmt.Printf("collection: %q %s\n", j.CollectionName, j.CollectionHref)
+	for _, sp := range j.Splits {
+		fmt.Printf("split:      %s items in %q %s (the server takes one component type per calendar)\n", sp.Component, sp.Name, sp.Href)
+	}
 	if j.Error != "" {
 		fmt.Println("error: " + j.Error)
 	}

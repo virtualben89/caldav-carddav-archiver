@@ -73,6 +73,15 @@ func setup(ctx context.Context, needKey, jsonLogs bool) (*app, error) {
 		pool.Close()
 		return nil, err
 	}
+	// Persistent counters (sync runs, notifications, exports, restore, retention)
+	// go to the database from every process, CLI included.
+	metrics.Sink = func(name, labels string, v float64) {
+		mctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.st.AddMetricTotal(mctx, name, labels, v); err != nil {
+			a.log.Warn("persisting metric failed", "metric", name, "err", err)
+		}
+	}
 	if len(a.migrated) > 0 {
 		a.log.Info("database migrated", "applied", a.migrated)
 		if err := store.Audit(ctx, pool, actorCLI, "db.migrate", "", "", map[string]any{"applied": a.migrated}); err != nil {
@@ -271,13 +280,15 @@ func validatePEM(b []byte) (string, error) {
 // --- account ---
 
 func cmdAccount(ctx context.Context, args []string) error {
-	name, args, err := sub(args, "add, list, enable, disable, test, purge")
+	name, args, err := sub(args, "add, list, enable, disable, test, purge, restore-credential")
 	if err != nil {
 		return err
 	}
 	switch name {
 	case "add":
 		return accountAdd(ctx, args)
+	case "restore-credential":
+		return accountRestoreCredential(ctx, args)
 	case "purge":
 		return accountPurge(ctx, args)
 	case "list":

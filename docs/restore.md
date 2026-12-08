@@ -66,7 +66,15 @@ Per account, on the admin account page ("Restore credential (write access)"), se
 - **App password:** own login + secret (encrypted with AES-256-GCM, AAD `archive_accounts:<id>:restore_secret`, included in `rotate-key`, write-only in the UI, never logged or audited).
 - **Service account:** the server's service account impersonating a user (Stalwart `user%svc`); only for servers with a stored service account.
 
-"Test write access" discovers the home sets and reads `DAV:current-user-privilege-set` (RFC 3744) without creating anything; it reports per home whether `bind`/`write`/`all` is granted. **Stalwart reports `all` even for a login without the `davCalMkCol`/`davCalPut` permissions**, so a passed test is not a guarantee there; the restore then fails cleanly (`MKCALENDAR` 403, nothing created).
+"Test write access" discovers the home sets and reads `DAV:current-user-privilege-set` (RFC 3744) without creating anything; it reports per home whether `bind`/`write`/`all` is granted. The result is labeled **"server reports write permission (not guaranteed)"**: it is what the server claims, not a probe. **Stalwart reports `all` even for a login without the `davCalMkCol`/`davCalPut` permissions**, so a passed test is not a guarantee there; the restore then fails cleanly (`MKCALENDAR` 403, nothing created). A real probe would have to create a collection and could not remove it again (the restore never sends `DELETE`), so there is none.
+
+CLI (secrets only via no-echo prompt, stdin or `--secret-file`, never as a flag; every action is audited with actor `cli`):
+
+```sh
+archiver account restore-credential set --id 7 [--mode app_password|service_account] [--username U] [--secret-file F]
+archiver account restore-credential test --id 7
+archiver account restore-credential clear --id 7
+```
 
 **Target account.** By default the source account; any other archived account can be chosen (its restore credential is used), e.g. to restore a departed user's calendar into a colleague's account.
 
@@ -82,7 +90,7 @@ Per account, on the admin account page ("Restore credential (write access)"), se
 | Scheduling | server-side, suppressed by `SCHEDULE-AGENT=CLIENT` | SOGo sends iMIP itself; `SCHEDULE-AGENT` handling unverified |
 | Write login | app password, or service account `user%svc` with `impersonate` | per-mailbox app password with DAV access |
 
-Mixed calendars: the restore creates one calendar with the components present (VEVENT, VTODO, VJOURNAL). Both tested servers accept mixed component sets. A server that requires separate collections would refuse the creation or the `VTODO` items with a clear error per item (`supported-calendar-component`); splitting into two collections is not implemented.
+Mixed calendars: the restore creates one calendar with the components present (VEVENT, VTODO, VJOURNAL). Both tested servers accept mixed component sets. A server that allows only one component type per calendar answers `403` with `CALDAV:supported-calendar-component` (RFC 4791 §5.3.2.1), either to the `MKCALENDAR` with several components or to the `PUT` of a `VTODO` into a calendar it created for events only. The job then **splits**: the main calendar keeps the primary component (VEVENT if present), and every other component gets one more new calendar `<name> (Tasks)` / `<name> (Journal)` (suffix in the instance language from *Settings → Notifications*, e.g. `(Aufgaben)`), with the URL segment `<segment>-todo` / `-journal`. The same rules apply (new collection, conditional `PUT` only, job marker in the description). The split is stored on the job before the calendar is created, so a resumed job adopts it and routes the remaining items there again. The job page, `archiver restore status` and the `restore.finish` audit entry list the extra calendars; both are marked "restored by job #N" after the next sync. Tested with a fake server in both modes (`davtest` `OneComponent`, `FirstComponentOnly`).
 
 If a server refuses collection creation (403, 405, 501), the job fails with the status and a hint; there is no fallback to existing collections.
 

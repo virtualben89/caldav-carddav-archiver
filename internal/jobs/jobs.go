@@ -30,8 +30,14 @@ type Jobs struct {
 	Batch     int // retention delete batch size, default 1000
 }
 
-// Run executes Daily a few minutes after start and then every 24 h.
+// Run executes Daily a few minutes after start and then every 24 h; a
+// pending re-extraction (after an upgrade) runs right away in the background.
 func (j *Jobs) Run(ctx context.Context) {
+	go func() {
+		if err := j.Reextract(ctx); err != nil && ctx.Err() == nil {
+			j.Logger.Error("re-extraction failed (retried at the next start)", "err", err)
+		}
+	}()
 	wait := 3*time.Minute + time.Duration(rand.Int64N(int64(2*time.Minute))) //nolint:gosec // jitter, not security
 	for {
 		select {
@@ -54,6 +60,36 @@ func (j *Jobs) Daily(ctx context.Context) {
 	}
 	if err := j.CheckProviders(ctx); err != nil && ctx.Err() == nil {
 		j.Logger.Error("provider check failed", "err", err)
+	}
+}
+
+// Reextract reads dates and occurrences of all archived event/task versions
+// again after an extraction change (store.ExtractVersion), in batches with
+// a resumable cursor; only changed rows are written. Audited once when done.
+func (j *Jobs) Reextract(ctx context.Context) error {
+	cursor, done, err := j.Store.ReextractState(ctx)
+	if err != nil || done {
+		return err
+	}
+	j.Logger.Info("re-extracting dates and occurrences of archived events (one-time, background)", "from_id", cursor)
+	changed := 0
+	for {
+		next, n, done, err := j.Store.ReextractBatch(ctx, cursor, 500)
+		if err != nil {
+			return err
+		}
+		changed += n
+		cursor = next
+		if done {
+			j.Logger.Info("re-extraction finished", "changed_versions", changed)
+			return store.Audit(ctx, j.Store.Pool, actor, "archive.reextract", "", "",
+				map[string]any{"version": store.ExtractVersion, "changed": changed})
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond): // leave room for syncs and the UI
+		}
 	}
 }
 

@@ -248,10 +248,11 @@ func (s *Server) clientIP(r *http.Request) string {
 type level int
 
 const (
-	lvPending level = iota // password verified, second factor outstanding
-	lvSetup                // logged in; forced password change / 2FA enrollment pages
-	lvUser                 // fully logged in (gates passed)
-	lvAdmin                // lvUser + admin role
+	lvPublic  level = iota - 1 // no session needed (login, probes, static, token-protected metrics)
+	lvPending                  // password verified, second factor outstanding
+	lvSetup                    // logged in; forced password change / 2FA enrollment pages
+	lvUser                     // fully logged in (gates passed)
+	lvAdmin                    // lvUser + admin role
 )
 
 type authedHandler func(w http.ResponseWriter, r *http.Request, a *Auth)

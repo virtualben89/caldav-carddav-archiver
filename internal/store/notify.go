@@ -373,15 +373,19 @@ type Delivery struct {
 	Params     map[string]any
 }
 
-// ClaimDeliveries leases up to limit due deliveries for lease (another
-// dispatcher skips them meanwhile).
-func (s *Store) ClaimDeliveries(ctx context.Context, limit int, lease time.Duration) ([]Delivery, error) {
-	rows, err := s.Pool.Query(ctx, `WITH c AS (UPDATE notification_deliveries SET next_attempt_at = now() + make_interval(secs => $2::bigint)
-			WHERE id IN (SELECT id FROM notification_deliveries WHERE status='pending' AND next_attempt_at <= now()
-				ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED)
-			RETURNING id, channel_id, status, attempts, coalesce(last_error,''), created_at, finished_at, event_id)
+// ClaimDeliveries leases due deliveries for lease (another dispatcher skips
+// them meanwhile): at most perChannel per channel, oldest first, none of the
+// channels in skip (they still have a busy worker in this process).
+func (s *Store) ClaimDeliveries(ctx context.Context, perChannel int, lease time.Duration, skip []int64) ([]Delivery, error) {
+	rows, err := s.Pool.Query(ctx, `WITH cand AS (SELECT id, channel_id FROM notification_deliveries
+				WHERE status='pending' AND next_attempt_at <= now() AND NOT (channel_id = ANY($3::bigint[]))
+				ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED),
+			pick AS (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY channel_id ORDER BY id) AS n FROM cand) x WHERE n <= $1),
+			c AS (UPDATE notification_deliveries SET next_attempt_at = now() + make_interval(secs => $2::bigint)
+				WHERE id IN (SELECT id FROM pick)
+				RETURNING id, channel_id, status, attempts, coalesce(last_error,''), created_at, finished_at, event_id)
 		SELECT c.*, e.ts, e.kind, e.severity, e.params FROM c JOIN notification_events e ON e.id = c.event_id ORDER BY c.id`,
-		limit, int64(lease/time.Second))
+		perChannel, int64(lease/time.Second), skip)
 	if err != nil {
 		return nil, err
 	}

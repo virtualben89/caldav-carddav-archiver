@@ -114,7 +114,12 @@ func TestStalwartRestore(t *testing.T) {
 	}
 	e.sync()
 	// bob received the live invitation for m1 (server-side scheduling works here).
+	// Delivery is asynchronous: wait for it, or a late invite looks like a restore side effect.
 	bobInvited := listing(t, sa, bob, pw, home("cal", bob)+"default/")
+	for i := 0; i < 50 && len(bobInvited) <= len(bobBefore); i++ {
+		time.Sleep(200 * time.Millisecond)
+		bobInvited = listing(t, sa, bob, pw, home("cal", bob)+"default/")
+	}
 	origBefore := listing(t, sa, alice, pw, cal)
 	_, origRaw := sa.Do("PROPFIND", cal, alice, pw, "", "")
 

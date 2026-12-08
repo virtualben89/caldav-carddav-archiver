@@ -62,13 +62,13 @@ func (s *Server) profileLanguage(w http.ResponseWriter, r *http.Request, a *Auth
 
 // checkPassword verifies the current password for sensitive profile
 // actions, throttled per user.
-func (s *Server) checkPassword(a *Auth, pw string) bool {
+func (s *Server) checkPassword(r *http.Request, a *Auth, pw string) bool {
 	key := "pw:" + itoa(a.User.ID)
-	if s.userLimit.Blocked(key) > 0 || len(pw) > 4*auth.MaxPasswordLen {
+	if len(pw) > 4*auth.MaxPasswordLen || s.blocked(r.Context(), key) {
 		return false
 	}
 	if ok, _ := auth.VerifyPassword(a.User.PasswordHash, pw); !ok {
-		s.userLimit.Fail(key)
+		s.fail(r.Context(), key)
 		return false
 	}
 	return true
@@ -84,7 +84,7 @@ func (s *Server) profileDisable2FA(w http.ResponseWriter, r *http.Request, a *Au
 		s.renderProfile(w, r, a, http.StatusForbidden, "profile.2fa_required")
 		return
 	}
-	if !s.checkPassword(a, r.PostFormValue("password")) {
+	if !s.checkPassword(r, a, r.PostFormValue("password")) {
 		s.renderProfile(w, r, a, http.StatusUnprocessableEntity, "password.wrong_current")
 		return
 	}
@@ -100,7 +100,7 @@ func (s *Server) profileRecoveryCodes(w http.ResponseWriter, r *http.Request, a 
 		s.errorPage(w, r, http.StatusBadRequest)
 		return
 	}
-	if !s.checkPassword(a, r.PostFormValue("password")) {
+	if !s.checkPassword(r, a, r.PostFormValue("password")) {
 		s.renderProfile(w, r, a, http.StatusUnprocessableEntity, "password.wrong_current")
 		return
 	}

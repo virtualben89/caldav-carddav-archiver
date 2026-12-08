@@ -36,6 +36,10 @@ func TestEvent(t *testing.T) {
 	}
 	end := start.Add(time.Hour)
 	want.End = &end
+	if len(f.Occur) < 100 || !f.Occur[0].Start.Equal(start) { // weekly, unbounded: occurrence tests in occur_test.go
+		t.Fatalf("occurrences: %d", len(f.Occur))
+	}
+	f.Occur = nil
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("got  %+v\nwant %+v", f, want)
 	}
@@ -55,9 +59,14 @@ func TestTodoDates(t *testing.T) {
 }
 
 func TestUnknownTZIDFallsBackToUTC(t *testing.T) {
-	f := Parse([]byte("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;TZID=W. Europe Standard Time:20261210T090000\nEND:VEVENT\nEND:VCALENDAR\n"))
+	f := Parse([]byte("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;TZID=Nowhere Standard Time:20261210T090000\nEND:VEVENT\nEND:VCALENDAR\n"))
 	if f.Start == nil || !f.Start.Equal(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)) {
 		t.Fatalf("start: %v", f.Start)
+	}
+	// A Windows zone name without VTIMEZONE maps through CLDR (W. Europe = Europe/Berlin, CET in December).
+	f = Parse([]byte("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;TZID=W. Europe Standard Time:20261210T090000\nEND:VEVENT\nEND:VCALENDAR\n"))
+	if f.Start == nil || !f.Start.Equal(time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)) {
+		t.Fatalf("windows zone: %v", f.Start)
 	}
 }
 

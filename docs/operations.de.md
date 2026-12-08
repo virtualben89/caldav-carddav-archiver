@@ -35,7 +35,7 @@ Die Seite *Zurückgehaltene Löschungen* (`/admin/guards`, verlinkt im Dashboard
 | `restore_finished` | Info (Warnung bei teilweise) | eine Wiederherstellung ist beendet; Anzahl geschrieben/fehlgeschlagen ([restore.de.md](restore.de.md)) |
 | `restore_failed` | Fehler | eine Wiederherstellung ist fehlgeschlagen (z. B. Sammlung konnte nicht angelegt werden) |
 
-Ereignisse landen in einer Warteschlange in der Datenbank (so melden auch CLI-Befehle wie `rotate-key`) und `serve` stellt sie alle paar Sekunden zu: bis zu 5 Versuche mit Backoff (30 s, 2 min, 8 min, 32 min), höchstens 200 wartende pro Kanal (darüber werden neue als „queue full“ protokolliert). Die Kanalseite zeigt das Zustellprotokoll (letzte 100 pro Kanal) und bietet „Test-Benachrichtigung senden“. Nachrichten erscheinen in der Instanzsprache der Benachrichtigungsseite und enthalten Instanzname, Account-Adressen, Zahlen und kurze Fehlertexte — nie Inhalte von Einträgen oder Geheimnisse — sowie einen Link, wenn `ARCHIVER_BASE_URL` gesetzt ist.
+Ereignisse landen in einer Warteschlange in der Datenbank (so melden auch CLI-Befehle wie `rotate-key`) und `serve` stellt sie alle paar Sekunden zu, jeden Kanal mit eigenem Worker (bis zu 8 Kanäle gleichzeitig, Nachrichten eines Kanals in Reihenfolge), sodass ein hängendes Ziel die anderen nie aufhält: bis zu 5 Versuche mit Backoff (30 s, 2 min, 8 min, 32 min), höchstens 200 wartende pro Kanal (darüber werden neue als „queue full“ protokolliert). Die Kanalseite zeigt das Zustellprotokoll (letzte 100 pro Kanal) und bietet „Test-Benachrichtigung senden“. Nachrichten erscheinen in der Instanzsprache der Benachrichtigungsseite und enthalten Instanzname, Account-Adressen, Zahlen und kurze Fehlertexte — nie Inhalte von Einträgen oder Geheimnisse — sowie einen Link, wenn `ARCHIVER_BASE_URL` gesetzt ist.
 
 Ausgehendes HTTP: nur http/https, 15 s Timeout, höchstens 3 Weiterleitungen und nur innerhalb desselben Origins (kein https → http, Tokens gehen nie an einen anderen Host), Antworten werden bis 64 KiB gelesen, kein Proxy. Private und LAN-Adressen sind absichtlich erlaubt (Gotify im LAN ist der Hauptfall). Folge (SSRF): Ein Admin kann den Server POST-Anfragen an interne Adressen schicken lassen — die Kanal-Konfiguration ist Admins vorbehalten und wird protokolliert; die Admin-Rolle nur an Personen vergeben, denen man auch dieses Netz anvertraut. Fehler im Protokoll enthalten nur Host und Status, nie Pfad/Query der URL.
 
@@ -75,7 +75,7 @@ scrape_configs:
       - targets: ["archive.example.com"]
 ```
 
-Metriken und Labels: siehe Tabelle in [operations.md](operations.md#metrics). Zähler gelten pro Prozess (Neustart = 0). Werte pro Account kommen aus der Datenbank und werden 30 s zwischengespeichert. Kardinalität: sechs Serien pro Account; mit `ARCHIVER_METRICS_ACCOUNT_LABELS=email` kommt die Adresse als Label hinzu (personenbezogene Daten im Monitoring — der Standard `id` vermeidet das). Beispiel-Alerts: `archiver_account_consecutive_failures > 2`, `time() - archiver_account_last_success_timestamp_seconds > 86400`, `archiver_withheld_deletion_collections > 0`.
+Metriken und Labels: siehe Tabelle in [operations.md](operations.md#metrics). **Dauerhafte Zähler**: `archiver_sync_runs_total`, `archiver_notifications_total`, `archiver_exports_total`, `archiver_retention_deleted_total`, `archiver_restore_jobs_total` und `archiver_restore_items_total` liegen in der Datenbank (`metric_totals`, jede Erhöhung, auch aus CLI-Befehlen). Sie überstehen Neustarts und jede Instanz meldet dieselben Werte (bei mehreren Replikaten `max()` statt `sum()` verwenden); nach dem Update auf 0.8 starten sie mit dem, was die Datenbank noch weiß. **Pro Prozess** (Neustart = 0): `archiver_login_failures_total`, `archiver_sync_duration_seconds`, `archiver_scheduler_active` und die DB-Pool-Werte. Werte pro Account kommen aus der Datenbank und werden 30 s zwischengespeichert. Kardinalität: sechs Serien pro Account; mit `ARCHIVER_METRICS_ACCOUNT_LABELS=email` kommt die Adresse als Label hinzu (personenbezogene Daten im Monitoring — der Standard `id` vermeidet das). Beispiel-Alerts: `archiver_account_consecutive_failures > 2`, `time() - archiver_account_last_success_timestamp_seconds > 86400`, `archiver_withheld_deletion_collections > 0`.
 
 ## Aufbewahrung
 
@@ -105,6 +105,48 @@ Gelöschte Daten stecken bis zu deren Ablauf noch in **Datenbank-Backups** — d
 
 ## Backups
 
-- PostgreSQL sichern (z. B. täglich `pg_dump -Fc` oder WAL-Archivierung) **und** den Master-Key getrennt davon: Ohne Key lassen sich gespeicherte Zugangsdaten und Benachrichtigungs-Geheimnisse nicht entschlüsseln (die Archivinhalte selbst sind Klartext).
-- Wiederherstellung testen; das Archiv ist nur so gut wie seine Backups.
-- Nach `rotate-key` den alten Key aufheben, bis damit verschlüsselte Backups abgelaufen sind.
+Das Archiv besteht aus der PostgreSQL-Datenbank und dem Master-Key. Beides sichern, **getrennt**:
+
+- **Datenbank**: täglich `pg_dump -Fc` (oder WAL-Archivierung / Snapshots bei großen Archiven), mit der Compose-Datei:
+
+  ```sh
+  docker compose exec -T db pg_dump -U archiver -Fc archiver > archive-$(date +%F).dump
+  ```
+
+- **Master-Key** (`secrets/master_key`, `ARCHIVER_MASTER_KEY`): Er entschlüsselt DAV-Passwörter, Wiederherstellungs-Zugänge, API-Keys, Dienstkonto-Geheimnisse, TOTP-Geheimnisse und Benachrichtigungs-Geheimnisse. Die Archivinhalte (Termine, Kontakte, Versionen) sind Klartext und ohne Key lesbar. **Ohne den Key sind diese Geheimnisse verloren**: Das Archiv bleibt durchsuch- und exportierbar, aber jedes Konto braucht sein Passwort neu und Benutzer müssen TOTP neu einrichten (`archiver user reset-2fa`). Den Key im Passwortmanager oder Secret-Store aufbewahren, nie neben den Dumps.
+
+**Archiv wiederherstellen** (Notfall, neuer Host):
+
+```sh
+docker compose up -d db                                  # leere Datenbank, gleiche oder neuere Version
+docker compose exec -T db pg_restore -U archiver -d archiver --clean --if-exists --no-owner < archive-2026-12-07.dump
+docker compose up -d app                                 # gleicher Master-Key; Migrationen laufen beim Start
+```
+
+In eine **leere** Datenbank mit demselben Master-Key einspielen. Eine neuere Version migriert das Schema beim Start; Downgrades werden nicht unterstützt (nie eine ältere Version auf einen Dump einer neueren loslassen). Die Wiederherstellung regelmäßig testen (z. B. in einem Wegwerf-Compose-Projekt) und Dashboard-Zahlen sowie einen Beispiel-Export prüfen.
+
+**Schlüsselwechsel** (z. B. wenn jemand mit Kenntnis des Keys geht):
+
+1. Neuen Key erzeugen: `openssl rand -base64 32 > secrets/master_key.new`.
+2. `archiver rotate-key` mit `ARCHIVER_MASTER_KEY` = neuer und `ARCHIVER_MASTER_KEY_OLD` = alter Key ausführen. Alle Geheimnisse werden in einer Transaktion neu verschlüsselt (alles oder nichts), protokolliert (`key.rotate`) und gemeldet (`key_rotated`).
+3. `serve` nur mit dem neuen Key neu starten.
+4. Den alten Key aufheben, bis alle damit verschlüsselten Backups abgelaufen sind.
+
+Endgültig gelöschte Daten (Konto löschen, Aufbewahrung) stecken bis zu deren Ablauf in älteren Dumps.
+
+## Reverse Proxy
+
+Die App spricht HTTP auf Port 8080 (in `compose.yaml` an 127.0.0.1 gebunden). Davor einen TLS-terminierenden Proxy setzen und
+
+- `ARCHIVER_BASE_URL=https://archive.example.com` setzen: sichere `__Host-`-Cookies, Origin-Prüfung gegen CSRF und HSTS (`max-age=63072000; includeSubDomains`, bei jeder Antwort, Browser ignorieren es über http);
+- `ARCHIVER_TRUSTED_PROXIES` auf Adresse oder Netz des Proxys: Nur dann gelten `X-Forwarded-For` (Client-IP für Anmeldebremse und Audit) und `X-Forwarded-Proto`. Leer lassen, wenn der Proxy kein festes Netz hat; nie `0.0.0.0/0`.
+
+Lange Exporte streamen minutenlang: lange Lese-Timeouts für `/export`, keine Pufferung. Beispiele für Traefik, Caddy und nginx: siehe [operations.md](operations.md#reverse-proxy).
+
+## Container-Härtung
+
+Das Image ist distroless `nonroot` ohne Shell und braucht keinen beschreibbaren Pfad. Betrieb wie in `compose.yaml`: `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs: /tmp` (von der App nicht genutzt, Exporte streamen direkt). PostgreSQL bleibt im internen Netz. Der E2E-Test jeder Version läuft komplett mit genau diesen Einstellungen.
+
+## Überwachung
+
+Metriken auf einer eigenen internen Adresse einschalten (`ARCHIVER_METRICS=on`, `ARCHIVER_METRICS_ADDR=0.0.0.0:9090` in einem nur mit Prometheus geteilten Netz, optional `ARCHIVER_METRICS_TOKEN_FILE`), dann Scrape-Job und Alerts wie in [operations.md](operations.md#monitoring). Lebens-/Bereitschaftsprüfung: `GET /healthz` und `/readyz`; der Docker-`HEALTHCHECK` nutzt `archiver healthcheck`.

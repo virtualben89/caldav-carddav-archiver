@@ -137,42 +137,42 @@ func TestRecoveryCodes(t *testing.T) {
 	}
 }
 
-func TestLimiterBackoff(t *testing.T) {
+func TestThrottleBackoff(t *testing.T) {
+	th := DefaultThrottle
 	now := time.Unix(1000, 0)
-	l := NewLimiter()
-	l.Now = func() time.Time { return now }
+	var fails []time.Time
+	fail := func() { fails = append(fails, now) }
 	for range 5 {
-		l.Fail("ip")
+		fail()
 	}
-	if d := l.Blocked("ip"); d != 0 {
+	if d := th.Blocked(fails, now); d != 0 {
 		t.Fatalf("blocked after free failures: %v", d)
 	}
-	l.Fail("ip") // 6th: 1s
-	if d := l.Blocked("ip"); d != time.Second {
+	fail() // 6th: 1s
+	if d := th.Blocked(fails, now); d != time.Second {
 		t.Fatalf("6th failure: %v", d)
 	}
-	l.Fail("ip") // 7th: 2s
-	l.Fail("ip") // 8th: 4s
-	if d := l.Blocked("ip"); d != 4*time.Second {
+	fail() // 7th: 2s
+	fail() // 8th: 4s
+	if d := th.Blocked(fails, now); d != 4*time.Second {
 		t.Fatalf("8th failure: %v", d)
 	}
-	for range 30 {
-		l.Fail("ip")
+	if d := th.Blocked(fails, now.Add(3*time.Second)); d != time.Second {
+		t.Fatalf("block measured from the last failure: %v", d)
 	}
-	if d := l.Blocked("ip"); d != 15*time.Minute {
+	for range 30 {
+		fail()
+	}
+	if d := th.Blocked(fails, now); d != 15*time.Minute {
 		t.Fatalf("cap: %v", d)
 	}
-	if l.Blocked("other") != 0 {
-		t.Fatal("keys not independent")
+	if th.Blocked(nil, now) != 0 {
+		t.Fatal("no failures must not block")
 	}
 	// Sliding window: after the window has passed, old failures no longer count.
 	now = now.Add(31 * time.Minute)
-	l.Fail("ip")
-	if d := l.Blocked("ip"); d != 0 {
+	fail()
+	if d := th.Blocked(fails, now); d != 0 {
 		t.Fatalf("window not sliding: %v", d)
-	}
-	l.Reset("ip")
-	if len(l.m) != 0 {
-		t.Fatal("reset failed")
 	}
 }

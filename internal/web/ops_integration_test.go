@@ -387,6 +387,23 @@ func TestMetricsHTTP(t *testing.T) {
 		if mode == "id" && strings.Contains(body, "alice@") {
 			t.Fatal("e-mail label in id mode")
 		}
+		// Persistent counters come from the database: a fresh server (a
+		// restarted process) reports what earlier processes counted.
+		if mode == "id" {
+			if err := e.st.AddMetricTotal(ctx, "archiver_notifications_total", "gotify|sent", 7); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.st.AddMetricTotal(ctx, "archiver_exports_total", "", 3); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			for _, w := range []string{`archiver_notifications_total{type="gotify",result="sent"} 7`, "archiver_exports_total 3",
+				"# TYPE archiver_restore_items_total counter"} {
+				if !strings.Contains(body, w) {
+					t.Fatalf("persistent counter %q missing:\n%s", w, body)
+				}
+			}
+		}
 		ts.Close()
 	}
 	// Disabled by default: no /metrics route.

@@ -6,9 +6,26 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 - Oberfläche auf Englisch und Deutsch.
 - Lizenz: AGPL-3.0-only.
 
+| Dashboard | Suche mit Datumsfilter (Serientermine) |
+|---|---|
+| ![Dashboard](docs/images/dashboard-de.png) | ![Datumsfilter](docs/images/archive-date-filter-recurring-de.png) |
+| **Wiederherstellung in neue Kalender** | **Dunkler Modus** |
+| ![Wiederherstellung mit eigenem Aufgabenkalender](docs/images/restore-split-tasks-de.png) | ![Konto im dunklen Modus](docs/images/archive-account-en-dark.png) |
+
+## Funktionen
+
+- **Archiv**: CalDAV/CardDAV-Discovery und inkrementeller Sync (RFC 6578 sync-collection, CTag/ETag-Fallback, tägliche Vollabgleiche) von Terminen, Aufgaben und Kontakten; jede Änderung wird eine neue Version (SHA-256), Löschungen werden nur markiert, ein Sicherheitsmechanismus hält Massenlöschungen zurück, bis ein Admin entscheidet.
+- **Provider**: Import-Assistent für Mailcow und Stalwart (Verwaltungs-API, App-Passwörter pro Benutzer oder ein Stalwart-Dienstkonto), „Neue Konten suchen“, „Entfernte Konten prüfen“.
+- **Durchsuchen und Suche**: Archiv-Browser mit Versionsverlauf, Diff, Rohansicht und Download; Volltextsuche mit Akzent-Faltung, Präfix, Phrasen, ODER/Ausschluss, fehlertolerantem Fallback, Filtern für Konto, Sammlung, Typ und **Zeitraum – Serientermine treffen bei jedem Vorkommen** (RRULE, RDATE, EXDATE, verschobene Termine; Outlook/Exchange-Windows-Zeitzonen und eigene VTIMEZONEs).
+- **Export**: ZIP pro Konto oder Sammlung, auch **im Stand eines beliebigen Zeitpunkts**, mit Manifest und Prüfsummen (Web und CLI).
+- **Wiederherstellung** (Admins): eine Sammlung zu einem Zeitpunkt, ausgewählte Einträge oder eine Version, immer in eine **neue** Sammlung, nur bedingte Schreibzugriffe (überschreibt und löscht nie), Einladungen unterdrückt, fortsetzbare Aufträge; Server, die nur einen Komponententyp pro Kalender erlauben, bekommen die Aufgaben in einem zweiten neuen Kalender.
+- **Benutzer**: lokale Konten, Argon2id, TOTP (Pflicht für Admins) mit Wiederherstellungscodes, Benutzer sehen nur die ihnen zugewiesenen Archiv-Konten; jede Änderung wird protokolliert (Audit-Log mit CSV-Export).
+- **Betrieb**: Scheduler mit Slots pro Konto und Backoff, Benachrichtigungen (E-Mail, Gotify, ntfy, signierte Webhooks), Prometheus-Metriken (dauerhafte Zähler), Aufbewahrung pro Konto mit Probelauf, DSGVO-Löschung, Zustandsübersicht im Dashboard.
+- **Sicherheit**: strikte CSP, CSRF-Tokens + Origin-Prüfung, Login-Drosselung in der Datenbank (gilt für alle Replikate), mit AES-256-GCM verschlüsselte Zugangsdaten mit Schlüsselwechsel, schreibgeschützter Container ohne root, signierte Images mit SBOM. Siehe [docs/security-review.md](docs/security-review.md) (englisch).
+
 ## Status
 
-**Frühe Entwicklung, Meilenstein M6 (Wiederherstellung).** Funktioniert: PostgreSQL-Schema + Migrationen, verschlüsselte Zugangsdaten, CalDAV/CardDAV-Discovery und inkrementeller Sync (Termine, Aufgaben, Kontakte) mit voller Versionierung und Löschhistorie, Scheduler in `serve` sowie eine serverseitig gerenderte Web-Oberfläche (Englisch/Deutsch): Login mit verpflichtendem TOTP für Admins, Benutzer und Rollen, Verwaltung von Servern und Accounts mit „Verbindung testen“ und „Jetzt synchronisieren“, Dashboard, ein Archiv-Browser mit Versionsverlauf, Rohansicht, Diff und Download, Volltextsuche über alle sichtbaren Accounts sowie ZIP-Export von Accounts oder Collections (auch im Stand eines früheren Zeitpunkts, Web und CLI) sowie ein Import-Assistent, der die Konten eines Mailcow- oder Stalwart-Servers über dessen Verwaltungs-API auflistet und viele auf einmal archiviert (Stalwart-Dienstkonto oder App-Passwörter pro Benutzer). M5 ergänzt Backoff bei Fehlern mit Jitter pro Account, Admin-Freigabe von Löschungen, die der Sicherheitsmechanismus zurückhält, Benachrichtigungen (E-Mail, Gotify, ntfy, signierte JSON-Webhooks), Prometheus-`/metrics`, Aufbewahrungsfristen pro Account mit Vorschau und DSGVO-Löschung, ein Audit-Log mit CSV-Export und eine Zustandsübersicht im Dashboard (siehe [docs/operations.de.md](docs/operations.de.md)). M6 bringt die **Wiederherstellung**: Admins schreiben eine Sammlung zu einem beliebigen Zeitpunkt, ausgewählte Einträge oder eine einzelne Version zurück auf den Server – immer in eine neue Sammlung („Restored-<Datum> <Name>“), nur mit bedingten Schreibzugriffen (nichts wird überschrieben oder gelöscht), mit eigenem Schreib-Zugang pro Konto, Vorschau (Probelauf), standardmäßig unterdrückten Einladungen, fortsetzbaren Hintergrundaufträgen mit Bericht pro Eintrag und `archiver restore` in der CLI (siehe [docs/restore.de.md](docs/restore.de.md)). Noch nicht für Produktivdaten geeignet.
+**0.8 – Funktionsumfang für 1.0 komplett, gehärtet (Meilenstein M7).** Alle Meilensteine M0–M7 sind umgesetzt und gegen Stalwart (Integrations- und E2E-Tests) sowie einen Mailcow-API-Mock getestet. 1.0.0 folgt nach einem Test mit einer echten Mailcow/SOGo-Installation. Bis dahin: neben deinen bestehenden Backups betreiben, nicht statt ihrer.
 
 ## Roadmap
 
@@ -21,7 +38,7 @@ Ein **One-Way-Archiv für CalDAV/CardDAV**: Es holt regelmäßig Kalender, Aufga
 | M4 | Provider Mailcow + Stalwart, Import-Assistent, Service-Account-Modus |
 | M5 | Scheduler-Feinschliff, Benachrichtigungen, Prometheus-Metriken, Aufbewahrung, Audit-Log-UI |
 | M6 | Restore (nur Admin, in neue Collection, überschreibt nie) |
-| M7 | Hardening, Doku, Security-Review, 1.0.0 |
+| M7 | Härtung, Security-Review, Performance, Doku (0.8.0); 1.0.0 nach dem Test mit echter Mailcow |
 
 Details: [docs/architecture.md](docs/architecture.md) (englisch).
 
@@ -122,7 +139,44 @@ arch export --account 1 --collection 3 --at 2026-11-01T12:00:00+01:00 --include-
 
 `--out DATEI` überschreibt keine vorhandene Datei; mit dem schreibgeschützten Container-Dateisystem `--out -` verwenden.
 
-Schlüsselwechsel: neuen Schlüssel als `ARCHIVER_MASTER_KEY`, alten als `ARCHIVER_MASTER_KEY_OLD` setzen, `archiver rotate-key` ausführen, danach den alten Schlüssel entfernen.
+### Wiederherstellung
+
+Admins stellen eine Sammlung im Stand eines Zeitpunkts, ausgewählte Einträge oder eine einzelne Version in eine **neue** Sammlung auf dem Server wieder her (Sammlungsseite „Wiederherstellen…“, Eintragsseite oder `archiver restore`). Vorher auf der Kontoseite einen Schreib-Zugang hinterlegen oder mit `archiver account restore-credential set --id N`. Details, Garantien und Hinweise zu Providern: [docs/restore.de.md](docs/restore.de.md).
+
+Schlüsselwechsel, Backups und Wiederherstellung des Archivs selbst: [docs/operations.de.md](docs/operations.de.md).
+
+## Upgrade
+
+1. Datenbank sichern (`pg_dump -Fc`, siehe [docs/operations.de.md](docs/operations.de.md)) und den Master-Key aufbewahren.
+2. `docker compose pull && docker compose up -d`. Migrationen laufen beim Start, jede in einer eigenen Transaktion; schlägt eine fehl, bleibt der vorherige Stand erhalten und die App startet nicht. Downgrades werden nicht unterstützt.
+3. Release Notes in [CHANGELOG.md](CHANGELOG.md) lesen.
+
+**0.7 → 0.8**: sieben Migrationen. `0009` ergänzt die Spalte mit den Vorkommen und füllt sie mit einem `UPDATE` für alle Termin-/Aufgaben-Versionen (etwa 20 s pro Million Versionen); `0010` zählt Einträge und Versionen pro Sammlung einmalig; `0013` schreibt die Tabelle `item_versions` einmal neu, um den gefalteten Suchtext zu speichern (etwa 35 s pro 600 000 Versionen, braucht freien Speicherplatz etwa in Tabellengröße). Nach dem Start liest `serve` Datum und Wiederholungen aller archivierten Termine einmalig im Hintergrund neu (Log „re-extraction finished“, Audit `archive.reextract`; etwa 15 Minuten für 200 000 Einträge mit 20 000 langen Serien); bis dahin treffen Serientermine den Datumsfilter nur beim ersten Vorkommen. Die dauerhaften Metrik-Zähler starten mit den vorhandenen Daten. Konfigurationsänderungen sind nicht nötig.
+
+## FAQ
+
+**Ändert der Archiver jemals meine Kalender?** Der Sync liest nur. Geschrieben wird nur bei einer Wiederherstellung, die ein Admin startet, und auch dann werden nur neue Sammlungen angelegt und per `PUT` mit `If-None-Match: *` befüllt (nie `DELETE`, `PROPPATCH` oder Überschreiben).
+
+**Was passiert, wenn ich einen Termin auf dem Server lösche?** Das Archiv markiert ihn als gelöscht (mit Zeitpunkt) und behält alle Versionen. Exporte im Stand vor der Löschung enthalten ihn; Exporte mit „Gelöschte einschließen“ und der Archiv-Browser zeigen ihn. Verschwinden viele Einträge auf einmal, fragt der Sicherheitsmechanismus zuerst einen Admin.
+
+**Können Benutzer die Kalender anderer sehen?** Nein. Benutzer sehen nur die Archiv-Konten, die ein Admin ihnen zugewiesen hat; Admins sehen alles.
+
+**Ich habe den Master-Key verloren.** Die archivierten Inhalte bleiben les- und exportierbar, die gespeicherten Passwörter und TOTP-Geheimnisse aber nicht: alle Konto-Passwörter neu eingeben und 2FA mit `archiver user reset-2fa` zurücksetzen. Siehe [docs/operations.de.md](docs/operations.de.md).
+
+**Welche Server werden unterstützt?** Stalwart (durchgehend getestet) und Mailcow/SOGo (API gemockt; ein Test mit echter Installation steht für 1.0 aus). Andere CalDAV/CardDAV-Server funktionieren als „generische“ Server ohne Import-Assistent.
+
+**Warum steht meine Outlook-Serie zur falschen Uhrzeit?** Nicht mehr: Windows-Zeitzonennamen wie `W. Europe Standard Time` und eigene `VTIMEZONE`-Definitionen werden ausgewertet (0.8). Bestehende Archive werden nach dem Upgrade einmal neu gelesen.
+
+**Wie groß wird die Datenbank?** Etwa die Rohgröße aller Versionen mal 2,5–4 (Suchindex, Trigramm-Index, Vorkommen). Das Testarchiv mit 200 000 Einträgen / 600 000 Versionen belegt etwa 2 GB. Siehe [docs/performance.md](docs/performance.md) (englisch).
+
+## Einschränkungen
+
+- Quellen: Mailcow und Stalwart mit Provider; andere Server nur als manuelle „generische“ Konten. Noch kein OIDC-Login.
+- Archivzeiten sind die Zeitpunkte, zu denen ein Sync eine Änderung gesehen hat, nicht die Änderungszeiten des Servers; Änderungen zwischen zwei Syncs werden zu einer Version zusammengefasst.
+- Die Expansion von Serien ist begrenzt (1000 Vorkommen, 10 Jahre nach dem späteren Zeitpunkt aus DTSTART und Archivierung); darüber hinaus und bei nicht unterstützten Regeln (BYWEEKNO, SECONDLY) trifft eine Serie jeden Zeitraum nach ihrem letzten berechneten Vorkommen.
+- Löschungen aus der Zeit vor 0.3 (M3) sind nur als ihr letztes Intervall bekannt.
+- Bei Servern, die Schreibrechte falsch melden (Stalwart), kann die Wiederherstellung die Rechte nicht vorab prüfen; der Auftrag schlägt dann sauber fehl, ohne etwas anzulegen.
+- Benachrichtigungen, CLI-Ausgaben und Logs gibt es nur auf Englisch.
 
 ## Konfiguration
 

@@ -262,12 +262,17 @@ func (n names) Unique(base, ext string) string { return n.unique(base, ext) }
 
 func (n names) unique(base, ext string) string {
 	cand := base + ext
-	for i := 2; n[strings.ToLower(cand)]; i++ {
+	for i := 2; n[foldKey(cand)]; i++ {
 		cand = base + "-" + strconv.Itoa(i) + ext
 	}
-	n[strings.ToLower(cand)] = true
+	n[foldKey(cand)] = true
 	return cand
 }
+
+// foldKey approximates Unicode case folding: plain ToLower keeps "ϑ" and
+// "Θ" apart although case-insensitive file systems treat them as equal
+// (found by FuzzSafeName).
+func foldKey(s string) string { return strings.ToLower(strings.ToUpper(s)) }
 
 // crlf normalizes line endings to CRLF and ensures a final line break.
 func crlf(s string) string {

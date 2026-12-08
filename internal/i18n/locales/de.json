@@ -835,7 +835,7 @@
   "restore.mode_service_account": "Dienstkonto",
   "restore.no_credential": "Kein Wiederherstellungs-Zugang",
   "restore.test_failed_short": "Test fehlgeschlagen",
-  "restore.test_ok_short": "OK",
+  "restore.test_ok_short": "Schreibrecht gemeldet",
   "restore.name": "Name der neuen Sammlung",
   "restore.name_hint": "Wird als Name des Kalenders / Adressbuchs angezeigt. Die URL wird daraus abgeleitet und eindeutig gemacht; nichts Bestehendes wird wiederverwendet.",
   "restore.options": "Optionen",
@@ -926,9 +926,9 @@
   "restore.cred_secret_hint": "Nur schreibbar. Leer lassen, um das gespeicherte Passwort zu behalten. Mailcow: ein App-Passwort des Postfachs mit DAV-Zugriff.",
   "restore.cred_invalid": "Dieser Wiederherstellungs-Zugang ist unvollständig (App-Passwort fehlt oder der Server hat kein Dienstkonto).",
   "restore.test": "Schreibzugriff testen",
-  "restore.test_hint": "Liest die Home-Sets und die gemeldeten Rechte. Legt nichts an. Manche Server (Stalwart) melden volle Rechte auch ohne Schreibberechtigung; die Wiederherstellung scheitert dann mit einer klaren Meldung und legt nichts an.",
+  "restore.test_hint": "Liest die Home-Sets und die Rechte, die der Server meldet. Legt nichts an. Das Ergebnis ist die Angabe des Servers, keine Garantie: Stalwart zum Beispiel meldet volle Rechte auch ohne die Berechtigung, Sammlungen anzulegen; eine Wiederherstellung scheitert dann mit einer klaren Meldung und legt nichts an.",
   "restore.test_failed": "Test des Schreibzugriffs fehlgeschlagen",
-  "restore.test_ok": "Der Wiederherstellungs-Login darf Sammlungen anlegen.",
+  "restore.test_ok": "Der Server meldet Schreibrecht für den Wiederherstellungs-Login (nicht garantiert: manche Server melden es auch ohne das Recht, Sammlungen anzulegen).",
   "restore.can_create": "darf anlegen",
   "restore.cannot_create": "kein Schreibzugriff",
   "restore.err_empty": "Zu diesem Zeitpunkt gibt es nichts wiederherzustellen.",
@@ -975,5 +975,7 @@
   "kindn.contact.other": "%d Kontakte",
   "kindn.other.one": "%d Sonstiges",
   "kindn.other.other": "%d Sonstiges",
-  "restore.guarantee_tech": "(Technisch: PUT mit If-None-Match: * ausschließlich in die neue Sammlung.)"
+  "restore.guarantee_tech": "(Technisch: PUT mit If-None-Match: * ausschließlich in die neue Sammlung.)",
+
+  "restore.split": "Der Server erlaubt nur einen Komponententyp pro Kalender: %s-Einträge wurden in den zusätzlichen neuen Kalender „%s“ geschrieben"
 }

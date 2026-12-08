@@ -68,12 +68,12 @@ const accountViewSQL = `SELECT a.id, a.server_id, s.name, a.email, a.display_nam
 	(SELECT count(*) FROM deletion_guards g JOIN collections c ON c.id = g.collection_id WHERE c.account_id = a.id),
 	a.auth_mode = 'service_account' AND a.secret_enc IS NULL,
 	coalesce(a.restore_mode,''), coalesce(a.restore_username,''), a.restore_tested_at, coalesce(a.restore_test_error,''),
-	(SELECT count(*) FROM collections c WHERE c.account_id = a.id),
-	(SELECT count(*) FROM items i JOIN collections c ON c.id = i.collection_id WHERE c.account_id = a.id),
-	(SELECT count(*) FROM item_versions v JOIN items i ON i.id = v.item_id JOIN collections c ON c.id = i.collection_id
-		WHERE c.account_id = a.id),
-	(SELECT count(*) FROM items i JOIN collections c ON c.id = i.collection_id WHERE c.account_id = a.id AND i.deleted_at IS NOT NULL)
-	FROM archive_accounts a JOIN source_servers s ON s.id = a.server_id WHERE ` + visible
+	n.cols, n.items, n.versions, n.deleted
+	FROM archive_accounts a JOIN source_servers s ON s.id = a.server_id
+	CROSS JOIN LATERAL (SELECT count(*) AS cols, coalesce(sum(st.items), 0)::bigint AS items,
+		coalesce(sum(st.versions), 0)::bigint AS versions, coalesce(sum(st.deleted), 0)::bigint AS deleted
+		FROM collections c LEFT JOIN collection_stats st ON st.collection_id = c.id WHERE c.account_id = a.id) n
+	WHERE ` + visible
 
 func scanAccountView(r pgx.Row) (AccountView, error) {
 	var a AccountView
@@ -123,9 +123,10 @@ type CollectionView struct {
 
 const collectionViewSQL = `SELECT c.id, c.account_id, a.email, c.kind, c.href, c.display_name, c.description, c.components,
 	c.deleted_at, c.first_seen_at, c.last_seen_at,
-	(SELECT count(*) FROM items i WHERE i.collection_id = c.id),
-	(SELECT count(*) FROM items i WHERE i.collection_id = c.id AND i.deleted_at IS NOT NULL),
-	coalesce((SELECT max(j.id) FROM restore_jobs j WHERE j.target_account_id = c.account_id AND j.collection_href = c.href), 0)
+	coalesce((SELECT st.items FROM collection_stats st WHERE st.collection_id = c.id), 0),
+	coalesce((SELECT st.deleted FROM collection_stats st WHERE st.collection_id = c.id), 0),
+	coalesce((SELECT max(j.id) FROM restore_jobs j WHERE j.target_account_id = c.account_id
+		AND (j.collection_href = c.href OR j.splits @> jsonb_build_array(jsonb_build_object('href', c.href)))), 0)
 	FROM collections c JOIN archive_accounts a ON a.id = c.account_id WHERE ` + visible
 
 func scanCollectionView(r pgx.Row) (CollectionView, error) {

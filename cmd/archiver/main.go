@@ -37,6 +37,8 @@ commands:
                               list a Mailcow/Stalwart server's accounts and import them
   account add|list|enable|disable|test|purge
                               manage archived accounts (purge: delete an account's archive)
+  account restore-credential set|test|clear --id N
+                              manage an account's restore (write) credential
   sync --account ID | --all   sync now and print a summary
   export --account ID [--collection ID] [--at RFC3339] [--include-deleted] --out FILE|-
                               write an account or collection as ZIP
@@ -194,7 +196,8 @@ func serve(ctx context.Context) error {
 func serveMetrics(ctx context.Context, a *app, h http.Handler) {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", h)
-	ms := &http.Server{Addr: a.cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second}
+	ms := &http.Server{Addr: a.cfg.MetricsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 14}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

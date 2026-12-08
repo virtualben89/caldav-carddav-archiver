@@ -5,6 +5,7 @@ package metrics
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -84,5 +85,30 @@ func TestExposition(t *testing.T) {
 	Default.Write(&d)
 	if got := Parse(t, d.String()); got[`archiver_sync_runs_total{status="success"}`] < 1 || got[`archiver_login_failures_total`] < 1 {
 		t.Fatal(d.String())
+	}
+}
+
+func TestPersistentCounters(t *testing.T) {
+	var got []string
+	Sink = func(name, labels string, v float64) { got = append(got, fmt.Sprintf("%s %s %g", name, labels, v)) }
+	defer func() { Sink = nil }()
+	Notifications.Inc("gotify", "sent")
+	RestoreItems.Add(3, "written")
+	LoginFailures.Inc() // process-local
+	if strings.Join(got, ";") != "archiver_notifications_total gotify|sent 1;archiver_restore_items_total written 3" {
+		t.Fatalf("sink: %q", got)
+	}
+	var b bytes.Buffer
+	Default.Write(&b, true)
+	if strings.Contains(b.String(), "archiver_notifications_total") || !strings.Contains(b.String(), "archiver_login_failures_total") {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	Notifications.WriteValues(&b, map[string]float64{"ntfy|failed": 2})
+	if p := Parse(t, b.String()); p[`archiver_notifications_total{type="ntfy",result="failed"}`] != 2 {
+		t.Fatal(b.String())
+	}
+	if len(Default.Persistent()) != 6 {
+		t.Fatalf("%d persistent counters", len(Default.Persistent()))
 	}
 }

@@ -66,7 +66,15 @@ Pro Konto auf der Admin-Kontoseite („Wiederherstellungs-Zugang (Schreibzugriff
 - **App-Passwort:** eigener Login + Geheimnis (AES-256-GCM verschlüsselt, AAD `archive_accounts:<id>:restore_secret`, Teil von `rotate-key`, in der Oberfläche nur schreibbar, nie geloggt oder im Audit).
 - **Dienstkonto:** das Dienstkonto des Servers, das als Benutzer handelt (Stalwart `user%svc`); nur bei Servern mit gespeichertem Dienstkonto.
 
-„Schreibzugriff testen“ ermittelt die Home-Sets und liest `DAV:current-user-privilege-set` (RFC 3744), ohne etwas anzulegen; pro Home wird gemeldet, ob `bind`/`write`/`all` gewährt ist. **Stalwart meldet `all` auch für einen Login ohne die Berechtigungen `davCalMkCol`/`davCalPut`**, ein bestandener Test ist dort also keine Garantie; die Wiederherstellung scheitert dann sauber (`MKCALENDAR` 403, nichts angelegt).
+„Schreibzugriff testen“ ermittelt die Home-Sets und liest `DAV:current-user-privilege-set` (RFC 3744), ohne etwas anzulegen; pro Home wird gemeldet, ob `bind`/`write`/`all` gewährt ist. **Stalwart meldet `all` auch für einen Login ohne die Berechtigungen `davCalMkCol`/`davCalPut`**, ein bestandener Test ist dort also keine Garantie; die Wiederherstellung scheitert dann sauber (`MKCALENDAR` 403, nichts angelegt). Das Ergebnis heißt deshalb **„Server meldet Schreibrecht (nicht garantiert)“**. Eine echte Probe müsste eine Sammlung anlegen und könnte sie nicht wieder entfernen (die Wiederherstellung sendet nie `DELETE`), darum gibt es keine.
+
+CLI (Geheimnisse nur per verdeckter Eingabe, stdin oder `--secret-file`, nie als Flag; jede Aktion wird mit Akteur `cli` protokolliert):
+
+```sh
+archiver account restore-credential set --id 7 [--mode app_password|service_account] [--username U] [--secret-file F]
+archiver account restore-credential test --id 7
+archiver account restore-credential clear --id 7
+```
 
 **Zielkonto.** Standardmäßig das Quellkonto; jedes andere archivierte Konto kann gewählt werden (dessen Wiederherstellungs-Zugang wird benutzt), z. B. um den Kalender einer ausgeschiedenen Person in das Konto einer Kollegin zurückzuholen.
 
@@ -82,7 +90,7 @@ Pro Konto auf der Admin-Kontoseite („Wiederherstellungs-Zugang (Schreibzugriff
 | Terminplanung | serverseitig, unterdrückt durch `SCHEDULE-AGENT=CLIENT` | SOGo verschickt iMIP selbst; Umgang mit `SCHEDULE-AGENT` ungeprüft |
 | Schreib-Login | App-Passwort oder Dienstkonto `user%svc` mit `impersonate` | App-Passwort des Postfachs mit DAV-Zugriff |
 
-Gemischte Kalender: Die Wiederherstellung legt einen Kalender mit den vorhandenen Komponenten an (VEVENT, VTODO, VJOURNAL). Beide getesteten Server akzeptieren gemischte Komponenten. Ein Server, der getrennte Sammlungen verlangt, würde das Anlegen oder die `VTODO`-Einträge mit einer klaren Fehlermeldung pro Eintrag ablehnen (`supported-calendar-component`); eine Aufteilung in zwei Sammlungen ist nicht umgesetzt.
+Gemischte Kalender: Die Wiederherstellung legt einen Kalender mit den vorhandenen Komponenten an (VEVENT, VTODO, VJOURNAL). Beide getesteten Server akzeptieren gemischte Komponenten. Ein Server, der nur einen Komponententyp pro Kalender erlaubt, antwortet mit `403` und `CALDAV:supported-calendar-component` (RFC 4791 §5.3.2.1), entweder auf das `MKCALENDAR` mit mehreren Komponenten oder auf den `PUT` eines `VTODO` in einen nur für Termine angelegten Kalender. Der Auftrag **teilt dann auf**: Der Hauptkalender behält die primäre Komponente (VEVENT, falls vorhanden), jede weitere Komponente bekommt einen zusätzlichen neuen Kalender `<Name> (Aufgaben)` / `<Name> (Journal)` (Zusatz in der Instanzsprache aus *Einstellungen → Benachrichtigungen*) mit dem URL-Segment `<Segment>-todo` / `-journal`. Es gelten dieselben Regeln (neue Sammlung, nur bedingte `PUT`s, Auftragsmarke in der Beschreibung). Die Aufteilung wird vor dem Anlegen am Auftrag gespeichert; ein fortgesetzter Auftrag übernimmt den Kalender und schreibt die restlichen Einträge wieder dorthin. Auftragsseite, `archiver restore status` und der Audit-Eintrag `restore.finish` nennen die zusätzlichen Kalender; nach der nächsten Synchronisierung sind beide als „wiederhergestellt durch Auftrag #N“ markiert. Getestet mit einem Testserver in beiden Varianten (`davtest` `OneComponent`, `FirstComponentOnly`).
 
 Lehnt ein Server das Anlegen von Sammlungen ab (403, 405, 501), scheitert der Auftrag mit Status und Hinweis; es gibt keinen Rückfall auf bestehende Sammlungen.
 
