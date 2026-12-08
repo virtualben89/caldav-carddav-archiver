@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.8.0...v0.8.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* Mailcow/SOGo fixes from a real Mailcow test ([#19](https://github.com/virtualben89/caldav-carddav-archiver/issues/19)) ([a8b16f4](https://github.com/virtualben89/caldav-carddav-archiver/commit/a8b16f42d096941df6a0377bf2dda15d7505e6cc))
+
 ## [0.8.0](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.7.0...v0.8.0) (2026-12-08)
 
 
