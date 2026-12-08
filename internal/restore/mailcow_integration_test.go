@@ -303,8 +303,10 @@ func TestMailcow(t *testing.T) {
 			t.Fatalf("global address list archived: %s", c.Href)
 		}
 	}
-	if !slices.ContainsFunc(cols, func(c store.CollectionView) bool { return strings.HasSuffix(c.Href, "/Contacts/personal/") }) {
-		t.Fatalf("personal address book missing: %+v", cols)
+	for _, want := range []string{"/Calendar/personal/", "/Contacts/personal/"} { // SOGo's personal calendar is also the schedule outbox
+		if !slices.ContainsFunc(cols, func(c store.CollectionView) bool { return strings.HasSuffix(c.Href, want) }) {
+			t.Fatalf("%s not archived: %+v", want, cols)
+		}
 	}
 	if n := mcCount(t, st, colCal); n != 4 {
 		t.Fatalf("calendar items %d", n)
