@@ -95,7 +95,11 @@ func parseMailcow(code int, body []byte) ([]RemoteAccount, error) {
 	}
 	var list []mailcowMailbox
 	switch {
-	case len(body) == 0, bytes.Equal(body, []byte("{}")), bytes.Equal(body, []byte("[]")), bytes.Equal(body, []byte("null")):
+	case len(body) == 0:
+		// Mailcow answers 200 with an empty body when no X-API-Key arrived
+		// (e.g. stripped by a proxy); an empty list is "{}", never "".
+		return nil, &Error{Kind: ErrUnauthorized, Msg: where + ": empty response (API key not received?)"}
+	case bytes.Equal(body, []byte("{}")), bytes.Equal(body, []byte("[]")), bytes.Equal(body, []byte("null")):
 		return []RemoteAccount{}, nil
 	case body[0] == '[':
 		if err := json.Unmarshal(body, &list); err != nil {

@@ -131,6 +131,16 @@ func TestMailcowTolerantParsing(t *testing.T) {
 	}
 }
 
+// Real Mailcow (2026-11b) answers 200 with an empty body when the key
+// header is missing; that must not look like "no mailboxes".
+func TestMailcowEmptyBodyIsError(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	if _, err := mailcow(t, s.URL, key).ListAccounts(context.Background()); provider.KindOf(err) != provider.ErrUnauthorized {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestSizeLimit(t *testing.T) {
 	m := mailcowtest.New(key, "", mailcowtest.Generate(200, "x.example"))
 	defer m.Close()
