@@ -36,7 +36,7 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		start := time.Now()
 		fl := Parse(raw)
-		if d := time.Since(start); d > 2*time.Second && len(raw) < 1<<20 {
+		if d := time.Since(start); d > slowLimit() && len(raw) < 1<<20 {
 			t.Fatalf("slow input: %v for %d bytes", d, len(raw)) // the syncer parses every archived object
 		}
 		switch fl.Kind {
@@ -53,4 +53,14 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("summary not UTF-8: %q", fl.Summary)
 		}
 	})
+}
+
+// slowLimit is the time budget per input. Under the race detector (CI runs
+// go test -race with coverage on shared runners) the parser is 5-10x slower,
+// and the 2 s budget made the pathological seed #7 flaky there.
+func slowLimit() time.Duration {
+	if raceEnabled {
+		return 15 * time.Second
+	}
+	return 2 * time.Second
 }
