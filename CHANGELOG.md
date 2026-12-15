@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.8.1...v0.8.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update Go to 1.27.5 and golang.org/x modules ([#22](https://github.com/virtualben89/caldav-carddav-archiver/issues/22)) ([aea61cf](https://github.com/virtualben89/caldav-carddav-archiver/commit/aea61cf9bba1a8eda8d852f871ab772b847c11b7))
+
 ## [0.8.1](https://github.com/virtualben89/caldav-carddav-archiver/compare/v0.8.0...v0.8.1) (2026-12-08)
 
 
