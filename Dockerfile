@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build natively on the runner platform and cross-compile for the target (no QEMU).
-FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS build
 WORKDIR /src
 COPY go.mod go.su[m] ./
 RUN go mod download

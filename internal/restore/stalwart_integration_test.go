@@ -69,9 +69,12 @@ func TestStalwartRestore(t *testing.T) {
 	}
 	cal, book := home("cal", alice)+"default/", home("card", alice)+"default/"
 	sfx := stalwarttest.Rand(4)
+	// The meeting must lie in the future: Stalwart sends no invitations for past events,
+	// so a fixed date broke the scheduling assertion once it had passed.
+	day := time.Now().UTC().AddDate(0, 1, 0).Format("20060102")
 	ev := func(uid, summary, extra string) string {
 		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\nBEGIN:VEVENT\r\nUID:" + uid + "-" + sfx +
-			"\r\nDTSTAMP:20261201T100000Z\r\nDTSTART:20261210T100000Z\r\nDTEND:20261210T110000Z\r\nSUMMARY:" + summary + "\r\n" + extra +
+			"\r\nDTSTAMP:20261201T100000Z\r\nDTSTART:" + day + "T100000Z\r\nDTEND:" + day + "T110000Z\r\nSUMMARY:" + summary + "\r\n" + extra +
 			"END:VEVENT\r\nEND:VCALENDAR\r\n"
 	}
 	meeting := "ORGANIZER:mailto:" + alice + "\r\nATTENDEE:mailto:" + bob + "\r\nATTENDEE:mailto:ext-" + sfx + "@example.com\r\n"
